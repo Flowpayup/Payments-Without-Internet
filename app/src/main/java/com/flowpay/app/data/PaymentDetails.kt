@@ -13,5 +13,11 @@ data class PaymentDetails(
     val phoneNumber: String,
     val amount: Double,
     val timestamp: Long,
-    val status: PaymentStatus
-)
+    val status: PaymentStatus,
+    val userConfirmed: Boolean? = null,
+    val amountRecorded: Boolean = true
+) {
+    val recipientLabel: String?
+        get() = recipientName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: phoneNumber.trim().takeIf { it.isNotEmpty() }
+}

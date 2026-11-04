@@ -12,6 +12,7 @@
     <color name="transaction_primary">#FF5E97D1</color>
 
     <!-- QR Scanner Colors -->
+    <color name="scanner_scrim">#40000000</color>
 
     <!-- Feedback Colors -->
     <color name="error_red">#FFF44336</color>
@@ -37,4 +38,11 @@
     <color name="overlay_alert_red">#FFFF6B6B</color>
     <!-- Backing for the QR scanner's inline "not a valid UPI QR" banner -->
     <color name="scan_error_banner_bg">#F21A1113</color>
+    <color name="payment_accent">#FF5B8DEF</color>
+    <color name="payment_accent_soft">#245B8DEF</color>
+    <color name="payment_body">#FFCCCCCC</color>
+    <color name="payment_button_neutral">#FF2A2A2A</color>
+    <color name="payment_ripple">#24FFFFFF</color>
+    <color name="result_card_surface">#1C1C1E</color>
+    <color name="result_secondary_text">#98989D</color>
 </resources>

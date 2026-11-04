@@ -4,7 +4,7 @@
 package com.flowpay.app.helpers
 
 import android.content.Context
-import com.flowpay.app.R
+import com.flowpay.app.data.TestResultsManager
 
 /**
  * Helper class containing all business logic for SetupActivity
@@ -39,6 +39,15 @@ class SetupHelper(
 
         internal fun clearUserReportedUssdNotWorking(context: Context) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(KEY_USER_REPORTED_USSD_NOT_WORKING)
+                .apply()
+        }
+
+        /** Clear method readiness without changing the saved setup or payment history. */
+        fun invalidatePaymentConfiguration(context: Context) {
+            TestResultsManager(context).clearTestResults()
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean("test_configuration_completed", false)
                 .remove(KEY_USER_REPORTED_USSD_NOT_WORKING)
                 .apply()
         }
@@ -195,15 +204,8 @@ class SetupHelper(
             return primarySimValidation
         }
 
-        // Validate secondary SIM selection
-        val secondarySimValidation = validateSecondarySimSelection(
-            setupData.isDualSimEnabled,
-            setupData.selectedSecondarySim
-        )
-        if (!secondarySimValidation.isValid) {
-            return secondarySimValidation
-        }
-
+        // Setup now asks only for the calling SIM. Preserve legacy secondary-SIM
+        // values when saving, but never block the visible form on a hidden field.
         return ValidationResult(true, "")
     }
 
@@ -212,6 +214,16 @@ class SetupHelper(
      */
     fun saveSetupData(setupData: SetupData) {
         val sharedPreferences = context.getSharedPreferences("FlowpayPrefs", Context.MODE_PRIVATE)
+        val contextChanged =
+            sharedPreferences.getString("selected_bank", "").orEmpty() != setupData.selectedBank ||
+                sharedPreferences.getString("selected_primary_sim", "").orEmpty() != setupData.selectedPrimarySim ||
+                sharedPreferences.getBoolean("is_dual_sim_enabled", false) != setupData.isDualSimEnabled ||
+                sharedPreferences.getString("selected_secondary_sim", "").orEmpty() != setupData.selectedSecondarySim
+
+        if (contextChanged) {
+            // Readiness belongs to the bank/SIM context in which it was confirmed.
+            invalidatePaymentConfiguration(context)
+        }
         sharedPreferences.edit()
             .putBoolean("setup_completed", true)
             .putString("selected_bank", setupData.selectedBank)
@@ -231,9 +243,6 @@ class SetupHelper(
         if (validationResult.isValid) {
             // Save setup data
             saveSetupData(setupData)
-
-            // Show success message
-            uiCallback.showToast(context.getString(R.string.status_setup_complete))
 
             // Navigate to test configuration
             uiCallback.navigateToTestConfiguration()

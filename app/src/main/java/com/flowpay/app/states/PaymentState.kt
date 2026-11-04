@@ -92,14 +92,6 @@ sealed class PaymentState {
         val canRetry: Boolean = true
     ) : PaymentState()
 
-    /**
-     * Terminal state when a bank SMS arrived during the payment but did not
-     * match what was sent (e.g. a different amount). The outcome is recorded
-     * but must be reviewed by the user against their bank statement.
-     * @param transactionId Unique transaction identifier
-     * @param phoneNumber The recipient's phone number
-     * @param amount The payment amount that was requested
-     */
     data class NeedsReview(
         val transactionId: String,
         val phoneNumber: String,

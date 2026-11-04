@@ -6,7 +6,6 @@ package com.flowpay.app.services
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Binder
 import android.os.Build
@@ -17,7 +16,6 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.Settings
 import android.util.Log
-import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -31,8 +29,8 @@ import com.flowpay.app.payment.PaymentSessionManager
 import com.flowpay.app.states.PaymentState
 import com.flowpay.app.telephony.CallStateCoordinator
 import com.flowpay.app.telephony.DeviceCallState
+import com.flowpay.app.ui.theme.FlowpayViewTheme
 import com.flowpay.app.utils.OverlayLogger
-import com.flowpay.app.utils.PhoneNumberUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -49,27 +47,6 @@ class CallOverlayService : Service() {
         private const val TIMEOUT_DURATION = 40000L // 40 seconds timeout
         private const val TIMEOUT_EXTENSION_MS = 10000L // re-arm step while device not idle
         private const val MAX_TIMEOUT_EXTENSIONS = 3 // bounded: +30s worst case
-
-        // Progress pacing for the in-call phase. The IVR emits no progress
-        // events, so between "call answered" and "request sent" there is
-        // nothing real to report — the bar used to simply park at 45% for the
-        // whole call, which reads as stalled. It now creeps toward a CEILING
-        // it can never pass on a timer: only the real WaitingForVerification
-        // transition fills it. The bar can therefore sit short of full, but it
-        // can never claim the payment is through when it isn't. This is pacing,
-        // not the fake step-engine deleted in 88f555e, which asserted outcomes.
-        private const val PROGRESS_CONNECTING = 0.10f
-        private const val PROGRESS_IN_CALL_START = 0.20f
-        private const val PROGRESS_IN_CALL_CEILING = 0.90f
-        private const val PROGRESS_IN_CALL_CREEP_MS = 30000L
-        private const val PROGRESS_MILESTONE_ANIM_MS = 1000L
-
-        // How long "Sending your payment request…" shows before the overlay
-        // explains that the PIN is entered on the bank's call, not here.
-        private const val STEP_PIN_NOTICE_DELAY_MS = 2500L
-
-        // Let the filled bar be seen before the overlay winds down.
-        private const val PROGRESS_COMPLETE_HOLD_MS = 700L
 
         // Cleared in onDestroy(), so the reference is bounded by the service
         // lifecycle. Lint's StaticFieldLeak is baselined for this line; see
@@ -148,11 +125,10 @@ class CallOverlayService : Service() {
     private var timeoutRunnable: Runnable? = null
     private var timeoutExtensions = 0
     private var isCallDetected = false
+    private var postCallPromptActive = false
     private var serviceStartTime = 0L
     private var pendingPhoneNumber = ""
     private var pendingAmount = ""
-
-    // SMS detection handled by new system
 
     // Call/payment state observation and dialog management
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -169,10 +145,10 @@ class CallOverlayService : Service() {
     private var retryCount = 0
     private val maxRetries = 3
 
-    // In-call progress pacing; both are cancelled on every state change and on
-    // hide, so a settled outcome can never be overwritten by a stale animation.
+    // Bank instructions are cancelled on every state change and when the overlay hides.
     private val pacingHandler = Handler(Looper.getMainLooper())
-    private var progressAnimator: android.animation.ObjectAnimator? = null
+    private var progressPacing: CallOverlayProgress? = null
+    private var guidanceMotion: CallOverlayMessageMotion? = null
 
     inner class CallOverlayBinder : Binder() {
         fun getService(): CallOverlayService = this@CallOverlayService
@@ -275,29 +251,18 @@ class CallOverlayService : Service() {
         when (state) {
             is PaymentState.InProgress -> {
                 updateOverlayStatus(
-                    status = "Processing Payment",
-                    step = getString(R.string.overlay_sending_request),
-                    progressFraction = PROGRESS_IN_CALL_START
+                    status = getString(R.string.overlay_processing_payment),
+                    step = getString(R.string.overlay_sending_request)
                 )
                 startInCallPacing()
             }
             is PaymentState.WaitingForVerification -> {
-                // The request is genuinely through — this is the only thing
-                // that fills the bar.
-                updateOverlayStatus(
-                    status = "Request Sent",
-                    step = getString(R.string.overlay_request_sent),
-                    progressFraction = 1f
-                )
-                pacingHandler.postDelayed(
-                    { finishWithResult { dialogManager?.showAwaitingConfirmation() } },
-                    PROGRESS_COMPLETE_HOLD_MS
-                )
+                finishWithResult { }
             }
             is PaymentState.Success -> {
                 vibrate()
                 endCallOnConfirmation()
-                // PaymentResultActivity (launched by the SMS pipeline) is the
+
                 // success surface; no extra dialog from the service.
                 finishWithResult { }
             }
@@ -307,7 +272,7 @@ class CallOverlayService : Service() {
             }
             is PaymentState.NeedsReview -> {
                 endCallOnConfirmation()
-                // PaymentResultActivity (launched by the SMS pipeline with
+
                 // the NEEDS_REVIEW status extra) is the review surface; no
                 // extra dialog from the service.
                 finishWithResult { }
@@ -323,7 +288,6 @@ class CallOverlayService : Service() {
                 }
             }
             is PaymentState.Timeout -> {
-                // No bank SMS by the deadline means there is no confirmed
                 // payment to report: the row is discarded and nothing is
                 // shown. Just wind the overlay down.
                 finishWithResult { }
@@ -332,19 +296,6 @@ class CallOverlayService : Service() {
         }
     }
 
-    /**
-     * Hangs up once the bank's SMS has settled the payment.
-     *
-     * Only the confirmation decides an outcome, and by the time it arrives the
-     * IVR has nothing left to say — leaving the call up just burns the user's
-     * airtime and makes them hang up on a call that is already finished.
-     *
-     * Best-effort by design: [CallManager.terminateCall] returns false when no
-     * call is live (the usual case — the user has normally hung up before the
-     * SMS lands) or when ANSWER_PHONE_CALLS was denied, in which case the user
-     * simply ends it themselves as before. Nothing about the recorded outcome
-     * depends on this.
-     */
     private fun endCallOnConfirmation() {
         val ended = runCatching { callManager?.terminateCall() ?: false }.getOrDefault(false)
         Log.d(TAG, "Confirmation arrived - auto-hangup ${if (ended) "succeeded" else "not needed"}")
@@ -360,64 +311,28 @@ class CallOverlayService : Service() {
         Handler(Looper.getMainLooper()).postDelayed({ stopSelf() }, 1000)
     }
 
-    /**
-     * Advances the bar toward [PROGRESS_IN_CALL_CEILING] while the user is on
-     * the IVR call, and swaps the line under the bar from "sending request" to
-     * the PIN notice. Deliberately cannot reach 100%: only a real state change
-     * fills the bar, so this can never imply the payment went through.
-     */
+    /** Restore the call guide's pacing, independently of the unchanged bank instructions. */
     private fun startInCallPacing() {
         val view = overlayView ?: return
-        val bar = view.findViewById<android.widget.ProgressBar>(R.id.progressBar) ?: return
-        val percent = view.findViewById<TextView>(R.id.progressPercent)
-
-        // Begin after the milestone animation to PROGRESS_IN_CALL_START lands,
-        // so the creep starts from a settled value instead of fighting it.
-        val creep = Runnable {
-            progressAnimator = android.animation.ObjectAnimator.ofInt(
-                bar,
-                "progress",
-                bar.progress,
-                (PROGRESS_IN_CALL_CEILING * 1000).toInt()
-            ).apply {
-                duration = PROGRESS_IN_CALL_CREEP_MS
-                // Linear, not decelerate: the bar should advance at a steady
-                // rate across the whole window rather than surging early and
-                // crawling at the end.
-                interpolator = android.view.animation.LinearInterpolator()
-                addUpdateListener { anim ->
-                    percent?.text = getString(R.string.percent_format, (anim.animatedValue as Int) / 10)
-                }
-                start()
-            }
-        }
-        pacingHandler.postDelayed(creep, PROGRESS_MILESTONE_ANIM_MS)
-
-        pacingHandler.postDelayed({
-            view.findViewById<TextView>(R.id.stepText)?.text =
-                getString(R.string.overlay_pin_notice)
-        }, STEP_PIN_NOTICE_DELAY_MS)
+        progressPacing = CallOverlayProgress(view).also { it.showInCall() }
+        guidanceMotion = CallOverlayView.scheduleBankGuidance(view, pacingHandler)
     }
 
     /** Stops the in-call pacing so a settled state is never overwritten. */
     private fun cancelProgressPacing() {
-        progressAnimator?.cancel()
-        progressAnimator = null
         pacingHandler.removeCallbacksAndMessages(null)
+        guidanceMotion?.stop()
+        guidanceMotion = null
+        progressPacing?.stop()
+        progressPacing = null
     }
 
     /** Update the overlay texts/progress to reflect the real session state. */
-    private fun updateOverlayStatus(status: String, step: String, progressFraction: Float) {
-        Handler(Looper.getMainLooper()).post {
-            overlayView?.let { view ->
-                view.findViewById<TextView>(R.id.statusText)?.text = status
-                view.findViewById<TextView>(R.id.stepText)?.text = step
-                val progressBar = view.findViewById<android.widget.ProgressBar>(R.id.progressBar)
-                val target = (progressFraction * 1000).toInt().coerceIn(0, 1000)
-                progressBar?.let { animateProgressBar(it, target) }
-                view.findViewById<TextView>(R.id.progressPercent)?.text =
-                    getString(R.string.percent_format, target / 10)
-            }
+    private fun updateOverlayStatus(status: String, step: String) {
+        // Service callbacks and session collection already run on the main thread.
+        overlayView?.let { view ->
+            view.findViewById<TextView>(R.id.statusText)?.text = status
+            view.findViewById<TextView>(R.id.stepText)?.text = step
         }
     }
 
@@ -606,6 +521,7 @@ class CallOverlayService : Service() {
      * Handle call detection - show overlay when call is actually dialed
      */
     fun onCallDetected() {
+        if (postCallPromptActive) return // The bank callback must not reopen the in-call guide.
         OverlayLogger.logCallDetection(
             pendingPhoneNumber,
             "CALL_DETECTED",
@@ -681,64 +597,12 @@ class CallOverlayService : Service() {
             Log.d(TAG, "LayoutInflater obtained: $inflater")
 
             overlayView = inflater.inflate(R.layout.call_overlay_flowpay, null)
+            overlayView?.let { FlowpayViewTheme.observe(it, FlowpayViewTheme::callOverlay) }
             Log.d(TAG, "Overlay view inflated: $overlayView")
 
-            // Set up the overlay content with new layout IDs
-            val amountText = overlayView?.findViewById<TextView>(R.id.amountText)
-            val recipientText = overlayView?.findViewById<TextView>(R.id.currentStepText)
-            val progressBar = overlayView?.findViewById<android.widget.ProgressBar>(R.id.progressBar)
-            val statusText = overlayView?.findViewById<TextView>(R.id.statusText)
-            val stepText = overlayView?.findViewById<TextView>(R.id.stepText)
-            val progressPercent = overlayView?.findViewById<TextView>(R.id.progressPercent)
-
-            // Set transaction details
-            amountText?.text = getString(R.string.amount_rupees, amount)
-
-            // Format phone number to show last 4 digits using PhoneNumberUtils
-            val formattedPhone = PhoneNumberUtils.formatPhoneForDisplay(phoneNumber, 4)
-            recipientText?.text = formattedPhone
-
-            // Initialize progress
-            progressBar?.max = 1000
-            progressBar?.progress = 0
-            progressPercent?.text = getString(R.string.percent_format, 0)
-            statusText?.text = getString(R.string.overlay_processing_payment)
-            stepText?.text = getString(R.string.overlay_connecting)
-
-            // Layout parameters tuned for visibility over the system dialer.
-            val layoutParams = WindowManager.LayoutParams().apply {
-                // Higher-priority window type so the overlay sits above the dialer.
-                type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                } else {
-                    @Suppress("DEPRECATION")
-                    WindowManager.LayoutParams.TYPE_SYSTEM_ERROR // Higher priority than SYSTEM_ALERT
-                }
-
-                // Flags chosen so the overlay shows over a locked screen and never steals focus.
-                flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
-                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-
-                format = PixelFormat.TRANSLUCENT
-                width = WindowManager.LayoutParams.MATCH_PARENT
-                height = WindowManager.LayoutParams.MATCH_PARENT
-                gravity = Gravity.CENTER
-
-                // Window title, so the overlay is identifiable in `dumpsys window`.
-                title = "Flowpay Overlay"
-            }
-
-            // Prepare entrance animation - start completely invisible and small
-            overlayView?.alpha = 0f
-            overlayView?.scaleX = 0.7f
-            overlayView?.scaleY = 0.7f
-            overlayView?.translationY = 100f // Start slightly below
+            CallOverlayView.bind(overlayView, phoneNumber, amount)
+            val layoutParams = CallOverlayView.windowParameters()
+            CallOverlayView.prepareEntrance(overlayView)
 
             // Add the overlay view with error handling
             try {
@@ -764,44 +628,21 @@ class CallOverlayService : Service() {
                 Log.d(TAG, "System overlay created and shown successfully")
                 Log.d(TAG, "isOverlayActive: $isOverlayActive, isOverlayShowing: $isOverlayShowing")
 
-                // Smooth entrance animation with multiple stages
-                overlayView?.animate()
-                    ?.alpha(1f)
-                    ?.scaleX(1f)
-                    ?.scaleY(1f)
-                    ?.translationY(0f)
-                    ?.setDuration(800) // Longer duration for smoother effect
-                    ?.setInterpolator(android.view.animation.DecelerateInterpolator(1.5f))
-                    ?.withEndAction {
-                        // Add a subtle bounce at the end
-                        overlayView?.animate()
-                            ?.scaleX(1.02f)
-                            ?.scaleY(1.02f)
-                            ?.setDuration(150)
-                            ?.withEndAction {
-                                overlayView?.animate()
-                                    ?.scaleX(1f)
-                                    ?.scaleY(1f)
-                                    ?.setDuration(150)
-                                    ?.setInterpolator(android.view.animation.OvershootInterpolator(0.3f))
-                                    ?.start()
-                            }
-                            ?.start()
-                    }
-                    ?.start()
+                CallOverlayView.animateEntrance(overlayView)
 
-                // Overlay content reflects the real payment session state
-                // (no fake timed progress, no separate call monitor — both
-                // are driven by the collectors wired up in onCreate()).
-                // Kept below PROGRESS_IN_CALL_START so the bar only ever moves
-                // forward: dial 10% → call answered 20% → creep to 90% over
-                // PROGRESS_IN_CALL_CREEP_MS → 100% only when the request is
-                // genuinely sent.
+                overlayView?.let { view ->
+                    progressPacing = CallOverlayProgress(view).also { it.showConnecting() }
+                }
+
+                // This bar estimates call guidance; only the session supplies payment outcomes.
                 updateOverlayStatus(
-                    status = "Processing Payment",
-                    step = getString(R.string.overlay_connecting),
-                    progressFraction = PROGRESS_CONNECTING
+                    status = getString(R.string.overlay_processing_payment),
+                    step = getString(R.string.overlay_connecting)
                 )
+
+                if (sessionManager?.paymentState?.value is PaymentState.InProgress) {
+                    onPaymentStateChanged(sessionManager!!.paymentState.value)
+                }
 
                 // Setup touch handling for interactive overlay
                 setupOverlayTouchHandling()
@@ -822,6 +663,8 @@ class CallOverlayService : Service() {
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to add overlay view: ${e.message}")
                 // Clean up on failure
+                cancelProgressPacing()
+                overlayView?.animate()?.cancel()
                 overlayView = null
                 isOverlayActive = false
                 isOverlayShowing = false
@@ -927,26 +770,12 @@ class CallOverlayService : Service() {
         }
     }
 
-    private fun animateProgressBar(progressBar: android.widget.ProgressBar, targetProgress: Int) {
-        // Tracked in the same field as the in-call creep so the two can never
-        // run at once and drag the bar in opposite directions.
-        progressAnimator?.cancel()
-        progressAnimator = android.animation.ObjectAnimator.ofInt(
-            progressBar,
-            "progress",
-            progressBar.progress,
-            targetProgress
-        ).apply {
-            duration = PROGRESS_MILESTONE_ANIM_MS
-            start()
-        }
-    }
-
     private fun hideOverlayInternal() {
         try {
             // Stop pacing first: a running animator must never outlive the
             // view it drives.
             cancelProgressPacing()
+            overlayView?.animate()?.cancel()
             if (!isOverlayActive || overlayView == null) {
                 Log.w(TAG, "Overlay not active, ignoring hide request")
                 return

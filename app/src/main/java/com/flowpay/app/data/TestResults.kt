@@ -49,6 +49,10 @@ class TestResultsManager(private val context: Context) {
         prefs.edit().putString(KEY_TEST_RESULTS, results.toJson()).apply()
     }
 
+    fun clearTestResults() {
+        prefs.edit().remove(KEY_TEST_RESULTS).apply()
+    }
+
     fun getTestResults(): TestResults? {
         val json = prefs.getString(KEY_TEST_RESULTS, null) ?: return null
         return try {

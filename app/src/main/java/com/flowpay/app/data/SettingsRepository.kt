@@ -25,7 +25,6 @@ class SettingsRepository(private val context: Context) {
     data class SavedSettings(
         val bankId: String = "hdfc",
         val ussdTimeout: Int = 30,
-        val smsDetectionEnabled: Boolean = true,
         val overlayEnabled: Boolean = true,
         val debugMode: Boolean = false,
         val setupCompleted: Boolean = false,
@@ -36,7 +35,6 @@ class SettingsRepository(private val context: Context) {
         prefs.edit {
             putString("bank_id", settings.bankId)
             putInt("ussd_timeout", settings.ussdTimeout)
-            putBoolean("sms_detection_enabled", settings.smsDetectionEnabled)
             putBoolean("overlay_enabled", settings.overlayEnabled)
             putBoolean("debug_mode", settings.debugMode)
             putBoolean("setup_completed", settings.setupCompleted)
@@ -49,7 +47,6 @@ class SettingsRepository(private val context: Context) {
         return SavedSettings(
             bankId = prefs.getString("bank_id", "hdfc") ?: "hdfc",
             ussdTimeout = prefs.getInt("ussd_timeout", 30),
-            smsDetectionEnabled = prefs.getBoolean("sms_detection_enabled", true),
             overlayEnabled = prefs.getBoolean("overlay_enabled", true),
             debugMode = prefs.getBoolean("debug_mode", false),
             setupCompleted = prefs.getBoolean("setup_completed", false),

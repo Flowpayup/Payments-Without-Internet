@@ -3,19 +3,14 @@
 
 package com.flowpay.app.ui.activities
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
-import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -23,6 +18,7 @@ import android.widget.TextView
 import androidx.activity.addCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.cardview.widget.CardView
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
 import com.flowpay.app.MainActivity
 import com.flowpay.app.R
@@ -34,6 +30,15 @@ import java.util.Date
 import java.util.Locale
 
 class PaymentResultActivity : AppCompatActivity() {
+    private companion object {
+        const val RGB_MASK = 0x00FFFFFF
+        const val ICON_SURFACE_ALPHA = 0x24000000
+        const val BUTTON_RADIUS_DP = 16f
+        const val BUTTON_RIPPLE = 0x22FFFFFF
+        const val ENTRY_OFFSET_DP = 8f
+        const val ENTRY_STAGGER_MS = 24L
+        const val ENTRY_DURATION_MS = 240L
+    }
 
     private lateinit var statusCircle: View
     private lateinit var tickImageView: ImageView
@@ -173,7 +178,6 @@ class PaymentResultActivity : AppCompatActivity() {
                 applyStatusAccent(R.color.unverified_grey)
             }
         }
-        tickImageView.setColorFilter(ContextCompat.getColor(this, android.R.color.white))
         amountText.text = getString(R.string.amount_rupees, formatAmount(amount))
 
         // Handle recipient/sender display - UPDATED LOGIC
@@ -215,21 +219,42 @@ class PaymentResultActivity : AppCompatActivity() {
         }
     }
 
-    /** SUCCESS look: brand-blue gradient circle, blue heading, green amount. */
+    /** Setup palette with a restrained semantic accent; the amount stays neutral. */
     private fun applySuccessAccent() {
-        statusCircle.backgroundTintList = null
-        statusCircle.background = ContextCompat.getDrawable(this, R.drawable.circle_success_bg)
-        statusText.setTextColor(ContextCompat.getColor(this, R.color.transaction_primary))
-        amountText.setTextColor(ContextCompat.getColor(this, R.color.flowpay_green))
+        applyResultPalette(
+            com.flowpay.app.ui.theme.accentThemeFor(
+                com.flowpay.app.ui.home.HomeAppearance.read(this)
+            ).primary.toArgb()
+        )
     }
 
-    /** Non-success look: one status colour across circle, heading and amount. */
     private fun applyStatusAccent(colorRes: Int) {
-        val color = ContextCompat.getColor(this, colorRes)
-        statusCircle.background = ContextCompat.getDrawable(this, R.drawable.circle_status_bg)
-        statusCircle.backgroundTintList = android.content.res.ColorStateList.valueOf(color)
-        statusText.setTextColor(color)
-        amountText.setTextColor(color)
+        applyResultPalette(ContextCompat.getColor(this, colorRes))
+    }
+
+    private fun applyResultPalette(accent: Int) {
+        val density = resources.displayMetrics.density
+        statusCircle.backgroundTintList = null
+        statusCircle.background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor((accent and RGB_MASK) or ICON_SURFACE_ALPHA)
+        }
+        tickImageView.setColorFilter(accent)
+        statusText.setTextColor(Color.WHITE)
+        amountText.setTextColor(Color.WHITE)
+        statusExplainerText.setTextColor(com.flowpay.app.ui.theme.FlowpayOnboardingSecondary.toArgb())
+        val palette = com.flowpay.app.ui.theme.accentThemeFor(
+            com.flowpay.app.ui.home.HomeAppearance.read(this)
+        )
+        val fill = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = BUTTON_RADIUS_DP * density
+            setColor(palette.primaryDark.toArgb())
+        }
+        doneButton.backgroundTintList = null
+        doneButton.background = android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(BUTTON_RIPPLE), fill, null
+        )
+        doneButton.setTextColor(palette.onPrimaryDark.toArgb())
     }
 
     private fun formatAmount(amount: String): String = CurrencyFormat.inr(amount)
@@ -278,95 +303,29 @@ class PaymentResultActivity : AppCompatActivity() {
     }
 
     private fun startAnimations() {
-        // Animate tick with draw effect
-        Handler(Looper.getMainLooper()).postDelayed({
-            animateTickMark()
-        }, 300)
-
-        // Fade in status text (and its explainer line, when visible)
-        Handler(Looper.getMainLooper()).postDelayed({
-            statusText.animate()
-                .alpha(1f)
-                .setDuration(500)
-                .start()
-            statusExplainerText.animate()
-                .alpha(1f)
-                .setDuration(500)
-                .start()
-        }, 800)
-
-        // Fade in amount
-        Handler(Looper.getMainLooper()).postDelayed({
-            amountText.animate()
-                .alpha(1f)
-                .scaleX(1.1f)
-                .scaleY(1.1f)
-                .setDuration(400)
-                .withEndAction {
-                    amountText.animate()
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .setDuration(200)
-                        .start()
-                }
-                .start()
-        }, 1200)
-
-        // Slide up details card
-        Handler(Looper.getMainLooper()).postDelayed({
-            detailsCard.translationY = 100f
-            detailsCard.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setDuration(500)
-                .setInterpolator(AccelerateDecelerateInterpolator())
-                .start()
-        }, 1600)
-
-        // Fade in done button
-        Handler(Looper.getMainLooper()).postDelayed({
-            doneButton.animate()
-                .alpha(1f)
-                .setDuration(500)
-                .start()
-        }, 2000)
+        val views = listOf(tickImageView, statusText, statusExplainerText, amountText, detailsCard, doneButton)
+        val animate = ValueAnimator.areAnimatorsEnabled()
+        views.forEachIndexed { index, view ->
+            view.animate().cancel()
+            view.scaleX = 1f
+            view.scaleY = 1f
+            view.rotation = 0f
+            view.translationY = if (animate) ENTRY_OFFSET_DP * resources.displayMetrics.density else 0f
+            if (animate) {
+                view.animate().alpha(1f).translationY(0f)
+                    .setStartDelay(index * ENTRY_STAGGER_MS).setDuration(ENTRY_DURATION_MS)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator())
+                    .start()
+            } else {
+                view.alpha = 1f
+            }
+        }
     }
 
-    private fun animateTickMark() {
-        tickImageView.alpha = 1f
-
-        val animator = ValueAnimator.ofFloat(0f, 1f)
-        animator.duration = 1000
-        animator.interpolator = AccelerateDecelerateInterpolator()
-
-        animator.addUpdateListener { animation ->
-            val progress = animation.animatedValue as Float
-            // Create custom tick drawing animation
-            tickImageView.scaleX = progress
-            tickImageView.scaleY = progress
-            tickImageView.rotation = progress * 360f
-        }
-
-        animator.addListener(object : AnimatorListenerAdapter() {
-            override fun onAnimationEnd(animation: Animator) {
-                tickImageView.rotation = 0f
-                // Pulse animation after tick completes
-                tickImageView.animate()
-                    .scaleX(1.2f)
-                    .scaleY(1.2f)
-                    .setDuration(200)
-                    .withEndAction {
-                        tickImageView.animate()
-                            .scaleX(1f)
-                            .scaleY(1f)
-                            .setDuration(200)
-                            .start()
-                    }
-                    .start()
-            }
-        })
-
-        animator.start()
+    override fun onDestroy() {
+        listOf(tickImageView, statusText, statusExplainerText, amountText, detailsCard, doneButton)
+            .forEach { it.animate().cancel() }
+        super.onDestroy()
     }
 
     private fun navigateToMain() {

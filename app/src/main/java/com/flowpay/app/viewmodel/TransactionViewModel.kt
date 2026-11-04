@@ -24,9 +24,13 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * ViewModel for managing transaction data and UI state
- */
+data class TransactionHistoryState(
+    val transactions: List<Transaction> = emptyList(),
+    val isLoading: Boolean = true,
+    val error: String? = null
+)
+
+/** ViewModel for transaction data and UI state. */
 class TransactionViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
@@ -65,26 +69,40 @@ class TransactionViewModel(application: Application) : AndroidViewModel(applicat
     private val _selectedTransaction = MutableStateFlow<Transaction?>(null)
     val selectedTransaction: StateFlow<Transaction?> = _selectedTransaction.asStateFlow()
 
-    /**
-     * The in-flight collection of the recent-transactions Room flow. That flow
-     * never completes, so each [loadRecentTransactions] must cancel the
-     * previous one — [refresh] runs on every resume, and without this the
-     * collectors (and their database observers) accumulate for the lifetime
-     * of the ViewModel.
-     */
+    // Room emits updates after writes; keep one observer while this ViewModel lives.
     private var recentTransactionsJob: Job? = null
+    private var historyJob: Job? = null
+    private val _historyState = MutableStateFlow(TransactionHistoryState())
+    val historyState: StateFlow<TransactionHistoryState> = _historyState.asStateFlow()
 
-    init {
-        loadRecentTransactions()
+    fun loadHistory() {
+        if (historyJob?.isActive == true) return
+        historyJob = viewModelScope.launch {
+            _historyState.value = _historyState.value.copy(
+                isLoading = _historyState.value.transactions.isEmpty(), error = null
+            )
+            try {
+                repository().getAllTransactions().collect { transactions ->
+                    _historyState.value = TransactionHistoryState(transactions, isLoading = false)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to load history", e)
+                _historyState.value = _historyState.value.copy(
+                    isLoading = false, error = app.getString(R.string.error_load_transactions)
+                )
+            }
+        }
     }
 
     /**
      * Load recent transactions (last 10)
      */
     fun loadRecentTransactions() {
-        recentTransactionsJob?.cancel()
+        if (recentTransactionsJob?.isActive == true) return
         recentTransactionsJob = viewModelScope.launch {
-            _isLoading.value = true
+            _isLoading.value = _recentTransactions.value.isEmpty()
             _error.value = null
 
             try {
@@ -93,11 +111,6 @@ class TransactionViewModel(application: Application) : AndroidViewModel(applicat
                     _isLoading.value = false
                 }
             } catch (e: CancellationException) {
-                // Not a failure: this method cancels its own previous job on
-                // every refresh (and refresh runs on each resume), so the
-                // outgoing collector always lands here. Catching it as an
-                // error put "Failed to load transactions: … was cancelled" on
-                // the home screen while the data was loading perfectly well.
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to load transactions", e)
@@ -132,9 +145,9 @@ class TransactionViewModel(application: Application) : AndroidViewModel(applicat
     /**
      * Load all transactions
      */
-    fun loadAllTransactions(): Flow<List<Transaction>> {
-        return repositoryFlow { it.getAllTransactions() }
-    }
+    private val allTransactions = repositoryFlow { it.getAllTransactions() }
+
+    fun loadAllTransactions(): Flow<List<Transaction>> = allTransactions
 
     /**
      * Search transactions
@@ -164,8 +177,7 @@ class TransactionViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             try {
                 repository().deleteTransaction(transaction)
-                // Reload recent transactions
-                loadRecentTransactions()
+                // Existing Room observers receive this change automatically.
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -182,8 +194,7 @@ class TransactionViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             try {
                 repository().deleteTransactionById(transactionId)
-                // Reload recent transactions
-                loadRecentTransactions()
+                // Existing Room observers receive this change automatically.
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -221,6 +232,7 @@ class TransactionViewModel(application: Application) : AndroidViewModel(applicat
      * Refresh data
      */
     fun refresh() {
+        _error.value = null
         loadRecentTransactions()
     }
 }

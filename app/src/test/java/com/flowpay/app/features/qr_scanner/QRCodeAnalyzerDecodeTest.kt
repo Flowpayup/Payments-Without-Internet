@@ -85,6 +85,22 @@ class QRCodeAnalyzerDecodeTest {
         assertNull(QRCodeAnalyzer.decodeBitmap(blank))
     }
 
+    @Test
+    fun decodesInvertedGalleryQr() {
+        val original = "upi://pay?pa=fixture@example&pn=Offline%20test"
+        val bitmap = encodeToBitmap(original)
+        try {
+            for (x in 0 until bitmap.width) {
+                for (y in 0 until bitmap.height) {
+                    bitmap.setPixel(x, y, if (bitmap.getPixel(x, y) == BLACK) WHITE else BLACK)
+                }
+            }
+            assertEquals(original, QRCodeAnalyzer.decodeBitmap(bitmap))
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
     private companion object {
         const val BLACK = 0xFF000000.toInt()
         const val WHITE = 0xFFFFFFFF.toInt()

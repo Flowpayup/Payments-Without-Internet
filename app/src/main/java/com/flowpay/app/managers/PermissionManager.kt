@@ -111,15 +111,6 @@ class PermissionManager(private val activity: Activity) {
     }
 
     /**
-     * Checks if RECEIVE_SMS runtime permission is granted.
-     */
-    fun checkSMSPermissions(): Boolean {
-        return ContextCompat.checkSelfPermission(
-            activity, Manifest.permission.RECEIVE_SMS
-        ) == PackageManager.PERMISSION_GRANTED
-    }
-
-    /**
      * Checks if contact permission is granted
      */
     fun hasContactPermission(): Boolean {

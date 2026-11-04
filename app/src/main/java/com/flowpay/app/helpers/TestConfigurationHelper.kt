@@ -4,6 +4,7 @@
 package com.flowpay.app.helpers
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -26,6 +27,7 @@ class TestConfigurationHelper(
 ) {
     companion object {
         private const val TAG = "TestConfigurationHelper"
+        private const val USSD_SETUP_TIMEOUT_MS = 25_000L
     }
 
     // Managers
@@ -84,6 +86,12 @@ class TestConfigurationHelper(
         callManager = CallManager(context)
         testResultsManager = TestResultsManager(context)
         permissionManager = PermissionManager(context as Activity)
+
+        // Reopening configuration must retain readiness in both the UI and
+        // subsequent saves. Unavailable methods are not successful tests.
+        val savedResults = testResultsManager.getTestResults()
+        ussdTestCompleted = savedResults?.ussdEnabled == true
+        upi123TestCompleted = savedResults?.upi123Enabled == true
     }
 
     /**
@@ -107,7 +115,6 @@ class TestConfigurationHelper(
     fun onPhonePermissionsResult(granted: Boolean) {
         if (granted) {
             Log.d(TAG, "All permissions granted")
-            uiCallback.showToast(context.getString(R.string.status_permissions_granted_ussd))
         } else {
             Log.w(TAG, "Some permissions denied")
             uiCallback.showToast(context.getString(R.string.error_permissions_denied))
@@ -176,7 +183,24 @@ class TestConfigurationHelper(
 
         // For USSD, start the 25-second timeout
         if (callType == CallType.USSD) {
-            startUssdTimeout() // Start 25-second timeout
+            // The dialler owns the USSD menu. No call-state listener or resume callback
+            // may dispatch a second request for this setup attempt.
+            startUssdTimeout()
+            try {
+                context.startActivity(
+                    android.content.Intent(
+                        android.content.Intent.ACTION_CALL,
+                        android.net.Uri.fromParts("tel", number, null)
+                    )
+                )
+            } catch (error: ActivityNotFoundException) {
+                reportUssdLaunchFailure(error)
+            } catch (error: SecurityException) {
+                reportUssdLaunchFailure(error)
+            } catch (error: IllegalArgumentException) {
+                reportUssdLaunchFailure(error)
+            }
+            return
         }
 
         callManager.initiateCall(
@@ -235,7 +259,19 @@ class TestConfigurationHelper(
     /**
      * Start 25-second timeout for USSD setup
      */
-    private fun startUssdTimeout() {
+    private var scanDeadline = 0L
+    fun saveScanAttempt(state: android.os.Bundle) {
+        if (ussdTesting) state.putLong("flowpay.scan.deadline", scanDeadline)
+    }
+    fun restoreScanAttempt(state: android.os.Bundle?) {
+        val deadline = state?.getLong("flowpay.scan.deadline") ?: return
+        if (deadline <= 0 || ussdTestCompleted) return
+        ussdTesting = true
+        showUssdDialog = true
+        startUssdTimeout(deadline)
+    }
+    private fun startUssdTimeout(deadline: Long = android.os.SystemClock.elapsedRealtime() + USSD_SETUP_TIMEOUT_MS) {
+        scanDeadline = deadline
         Log.d(TAG, "Starting 25-second USSD timeout timer")
         cancelUssdTimeout()
         ussdTimeoutRunnable = Runnable {
@@ -251,11 +287,21 @@ class TestConfigurationHelper(
                 Log.d(TAG, "USSD timeout reached but conditions not met - ussdTesting: $ussdTesting, ussdTestCompleted: $ussdTestCompleted")
             }
         }
-        mainHandler.postDelayed(ussdTimeoutRunnable!!, 25000)
+        mainHandler.postDelayed(
+            ussdTimeoutRunnable!!,
+            (deadline - android.os.SystemClock.elapsedRealtime()).coerceIn(0L, USSD_SETUP_TIMEOUT_MS)
+        )
+    }
+
+    private fun reportUssdLaunchFailure(error: Exception) {
+        Log.w(TAG, "Unable to open the setup USSD session", error)
+        dismissUssdDialog()
+        uiCallback.showToast(context.getString(R.string.error_ussd_call_failed))
     }
 
     /**
-     * Close USSD dialog from the X button, or dismiss progress early ("does not work" uses [fromDoesNotWork] toast).
+     * Close USSD dialog from the X button, or dismiss progress early.
+     * [fromDoesNotWork] also saves the user's choice to keep scan to pay off.
      * If the confirmation step is showing, behaves like "Not Yet".
      */
     fun dismissUssdDialog(fromDoesNotWork: Boolean = false) {
@@ -272,7 +318,6 @@ class TestConfigurationHelper(
         uiCallback.updateUssdConfigurationOptions(false)
         if (fromDoesNotWork) {
             SetupHelper.setUserReportedUssdNotWorking(context, true)
-            uiCallback.showToast(context.getString(R.string.status_scan_to_pay_disabled))
         }
     }
 
@@ -311,9 +356,6 @@ class TestConfigurationHelper(
             uiCallback.updateUssdTestCompleted(true)
             uiCallback.updateCallCompleteButton(true)
             saveTestResults(ussdTestCompleted, upi123TestCompleted)
-            uiCallback.showToast(context.getString(R.string.status_ussd_setup_complete))
-        } else {
-            uiCallback.showToast(context.getString(R.string.status_ussd_setup_incomplete))
         }
 
         uiCallback.updateUssdConfigurationOptions(false)
@@ -338,9 +380,6 @@ class TestConfigurationHelper(
             uiCallback.updateUpi123TestCompleted(true)
             uiCallback.updateCallCompleteButton(true)
             saveTestResults(ussdTestCompleted, upi123TestCompleted)
-            uiCallback.showToast(context.getString(R.string.status_upi123_setup_complete))
-        } else {
-            uiCallback.showToast(context.getString(R.string.status_upi123_setup_incomplete))
         }
 
         uiCallback.updateUpi123ConfigurationOptions(false)

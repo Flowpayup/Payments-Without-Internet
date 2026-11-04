@@ -124,7 +124,7 @@ jobs:
         run: ./gradlew koverVerify --no-daemon --stacktrace
 
       - name: Assemble release APK (unsigned) for the size gate
-        run: ./gradlew assembleRelease -PallowUnsigned --no-daemon --stacktrace
+        run: ./gradlew assembleRelease -PallowUnsigned -PallowNoMetrics --no-daemon --stacktrace
 
       - name: Release APK size must not grow
         run: |

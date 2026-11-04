@@ -126,7 +126,8 @@ class PaymentSessionManager(
         phoneNumber: String,
         amount: String,
         upiId: String? = null,
-        source: String = TransactionSource.MANUAL
+        source: String = TransactionSource.MANUAL,
+        recipientName: String? = null
     ): String {
         val initiating: PaymentState.Initiating
         val supersededTxnId: String?
@@ -174,6 +175,7 @@ class PaymentSessionManager(
                     timestamp = now,
                     transactionType = "DEBIT",
                     phoneNumber = phoneNumber,
+                    recipientName = recipientName,
                     upiId = upiId,
                     deadlineAt = deadlineAt,
                     source = source

@@ -9,7 +9,10 @@ import android.content.Context
 import android.util.Log
 import android.view.WindowManager
 import android.widget.Toast
+import androidx.compose.ui.graphics.toArgb
 import com.flowpay.app.R
+import com.flowpay.app.ui.home.HomeAppearance
+import com.flowpay.app.ui.theme.accentThemeFor
 
 /**
  * Manages transaction-related dialogs based on payment session outcomes.
@@ -34,6 +37,12 @@ class TransactionDialogManager(
     private fun AlertDialog.prepareForOverlayDisplay(): AlertDialog {
         if (context !is Activity) {
             window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        }
+        setOnShowListener {
+            val palette = accentThemeFor(HomeAppearance.read(context))
+            for (id in listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL)) {
+                getButton(id)?.setTextColor(palette.primary.toArgb())
+            }
         }
         return this
     }
@@ -89,14 +98,9 @@ class TransactionDialogManager(
         }
     }
 
-    // There is deliberately no success dialog here. PaymentResultActivity —
-    // launched by the SMS ingestion pipeline, and backed by a notification
     // when the direct launch is blocked — is the only success surface, so a
     // second one from this service would either duplicate it or race it.
 
-    /**
-     * Show dialog when the bank SMS reports the transaction failed
-     */
     fun showTransactionFailed() {
         try {
             AlertDialog.Builder(context)
@@ -117,10 +121,6 @@ class TransactionDialogManager(
         }
     }
 
-    /**
-     * Call finished normally; the request was sent and the bank's
-     * confirmation (callback call + SMS) is still on its way.
-     */
     fun showAwaitingConfirmation() {
         try {
             AlertDialog.Builder(context)
@@ -129,7 +129,6 @@ class TransactionDialogManager(
                 .setPositiveButton(context.getString(R.string.action_got_it)) { dialog, _ ->
                     dialog.dismiss()
                     Log.d(TAG, "Awaiting confirmation dialog dismissed")
-                    // Deliberately NOT acknowledging: the session is still waiting for the SMS.
                 }
                 .setCancelable(false)
                 .create()

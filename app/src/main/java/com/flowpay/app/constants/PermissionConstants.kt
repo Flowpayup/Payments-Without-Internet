@@ -32,6 +32,7 @@ object PermissionConstants {
     val PHONE_PERMISSIONS = arrayOf(
         Manifest.permission.CALL_PHONE,
         Manifest.permission.READ_PHONE_STATE,
-        Manifest.permission.ANSWER_PHONE_CALLS
+        Manifest.permission.ANSWER_PHONE_CALLS,
+        Manifest.permission.RECEIVE_SMS
     )
 }

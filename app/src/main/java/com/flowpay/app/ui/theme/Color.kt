@@ -49,6 +49,9 @@ val FlowpayTextPale = Color(0xFFCCCCCC)
 
 val FlowpayTextWhite = Color(0xFFFFFFFF)
 
+/** Soft white used by the welcome headline. */
+val FlowpayWelcomeText = Color(0xFFF5F5F7)
+
 // Card Colors (light card variant)
 val FlowpayCardBackground = Color(0xFFE8E8E8)
 val FlowpayCardText = Color(0xFF000000)

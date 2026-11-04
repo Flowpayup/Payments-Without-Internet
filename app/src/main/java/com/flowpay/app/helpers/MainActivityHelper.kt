@@ -13,6 +13,7 @@ import com.flowpay.app.R
 import com.flowpay.app.SetupActivity
 import com.flowpay.app.TestConfigurationActivity
 import com.flowpay.app.constants.AppConstants
+import com.flowpay.app.data.TestResultsManager
 import com.flowpay.app.managers.CallManager
 import com.flowpay.app.managers.PermissionManager
 import com.flowpay.app.payment.PaymentInputValidator
@@ -77,17 +78,21 @@ class MainActivityHelper(
             return
         }
 
+        if (TestResultsManager(context).getTestResults()?.ussdEnabled != true) {
+            uiCallback.navigateToTestConfiguration()
+            return
+        }
+
         // Check phone permissions only (camera is handled by QRScannerActivity)
         if (permissionManager?.hasPhonePermissions() != true) {
             Log.d(TAG, "Phone permissions not granted, requesting...")
             uiCallback.showToast(context.getString(R.string.status_requesting_permissions))
             uiCallback.requestPhonePermissions()
-            return
+        } else {
+            Log.d(TAG, "Phone permissions granted, opening QR scanner")
+            uiCallback.showToast(context.getString(R.string.status_opening_scanner))
+            openQRScanner()
         }
-
-        Log.d(TAG, "Phone permissions granted, opening QR scanner")
-        uiCallback.showToast(context.getString(R.string.status_opening_scanner))
-        openQRScanner()
     }
 
     /**
@@ -130,13 +135,6 @@ class MainActivityHelper(
     }
 
     /**
-     * Initiate transfer with validation and business logic.
-     *
-     * Records a PENDING transaction via PaymentSessionManager BEFORE dialing,
-     * so the database knows about the attempt even if the process dies
-     * mid-call. The session reaches SUCCESS only via a confirming bank SMS.
-     */
-    /**
      * Validates what the user typed, reporting the first problem found.
      * Returns false when the transfer must not proceed.
      *
@@ -171,23 +169,36 @@ class MainActivityHelper(
         return true
     }
 
-    fun initiateTransfer(phoneNumber: String, amount: String) {
-        Log.d(TAG, "Initiating transfer")
-
-        if (!isTransferInputValid(phoneNumber, amount)) return
-
+    private fun canInitiateTransfer(phoneNumber: String, amount: String): Boolean = when {
+        !isTransferInputValid(phoneNumber, amount) -> false
+        TestResultsManager(context).getTestResults()?.upi123Enabled != true -> {
+            uiCallback.navigateToTestConfiguration()
+            false
+        }
+        androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECEIVE_SMS)
+            != android.content.pm.PackageManager.PERMISSION_GRANTED -> {
+            uiCallback.showToast(context.getString(R.string.sms_permission_explanation))
+            uiCallback.requestPhonePermissions()
+            false
+        }
         // Check phone permissions only (camera/contacts handled separately)
-        if (permissionManager?.hasPhonePermissions() != true) {
+        permissionManager?.hasPhonePermissions() != true -> {
             uiCallback.showToast(context.getString(R.string.error_phone_permission_required))
             uiCallback.requestPhonePermissions()
-            return
+            false
         }
-
-        if (permissionManager?.checkOverlayPermission() != true || !Settings.canDrawOverlays(context)) {
+        permissionManager?.checkOverlayPermission() != true || !Settings.canDrawOverlays(context) -> {
             Log.d(TAG, "Overlay permission not granted, showing explanation dialog")
             uiCallback.showOverlayPermissionExplanation()
-            return
+            false
         }
+        else -> true
+    }
+
+    fun initiateTransfer(phoneNumber: String, amount: String, recipientName: String? = null) {
+        Log.d(TAG, "Initiating transfer")
+
+        if (!canInitiateTransfer(phoneNumber, amount)) return
 
         warnIfVoiceSimMismatch()
 
@@ -201,11 +212,7 @@ class MainActivityHelper(
         // PENDING row is written before anything is dialled. begin() always
         // succeeds — a new payment supersedes any session still in flight
         // rather than being refused.
-        val transactionId = sessionManager.begin(phoneNumber, amount)
-
-        // Gate SMS detection to this operation window. The session txnId is
-        // persisted so a confirmation arriving after a process death can be
-        // reattached to this payment's row instead of inserting a duplicate.
+        val transactionId = sessionManager.begin(phoneNumber, amount, recipientName = recipientName)
         TransactionDetector.getInstance(context).startOperation(
             operationType = "UPI_123",
             expectedAmount = amount,
@@ -220,7 +227,6 @@ class MainActivityHelper(
         } else {
             Log.e(TAG, "Failed to initiate UPI123 call")
             sessionManager.onDialFailed("Could not start the payment call")
-            TransactionDetector.getInstance(context).stopOperation()
         }
     }
 

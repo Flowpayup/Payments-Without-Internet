@@ -23,7 +23,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -32,12 +36,17 @@ import com.flowpay.app.R
 import com.flowpay.app.ui.theme.FlowpayDarkGray
 import com.flowpay.app.ui.theme.FlowpayLightGray
 import com.flowpay.app.ui.theme.FlowpayMediumGray
+import com.flowpay.app.ui.theme.FlowpayOnboardingSecondary
 import com.flowpay.app.ui.theme.FlowpayOutlineGray
-import com.flowpay.app.ui.theme.FlowpayTextGray
 import com.flowpay.app.ui.theme.FlowpayTextLightGray
 import com.flowpay.app.ui.theme.LocalFlowpayAccentTheme
+import com.flowpay.app.utils.PaymentPhoneInput
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+private const val INDIAN_NUMBER_WITH_COUNTRY_CODE_LENGTH = 12
+private const val INDIAN_COUNTRY_CODE = "91"
 
 /**
  * Data class representing a contact with phone number
@@ -60,41 +69,37 @@ fun ContactPickerDialog(
 ) {
     val context = LocalContext.current
     var contacts by remember { mutableStateOf<List<Contact>>(emptyList()) }
-    var filteredContacts by remember { mutableStateOf<List<Contact>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(true) }
+    var loadFailed by remember { mutableStateOf(false) }
+    var reload by remember { mutableIntStateOf(0) }
+    // Filtering depends on both inputs, including contacts arriving after someone starts typing.
+    val filteredContacts = remember(contacts, searchQuery) { filterContacts(contacts, searchQuery) }
 
     // Load contacts when dialog opens
-    LaunchedEffect(Unit) {
+    LaunchedEffect(reload) {
+        isLoading = true
+        loadFailed = false
         val loadedContacts = try {
             loadContacts(context.contentResolver)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: SecurityException) {
             Log.e("ContactPicker", "Contacts permission denied or restricted", e)
+            loadFailed = true
             emptyList()
         } catch (e: Exception) {
             Log.e("ContactPicker", "Failed to load contacts", e)
+            loadFailed = true
             emptyList()
         }
         contacts = loadedContacts
-        filteredContacts = loadedContacts
         isLoading = false
-    }
-
-    // Filter contacts based on search query
-    LaunchedEffect(searchQuery) {
-        filteredContacts = if (searchQuery.isEmpty()) {
-            contacts
-        } else {
-            contacts.filter { contact ->
-                contact.name.contains(searchQuery, ignoreCase = true) ||
-                    contact.phoneNumber.contains(searchQuery)
-            }
-        }
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.fillMaxHeight(0.8f),
+        modifier = Modifier.fillMaxHeight(0.8f).imePadding().testTag("contact-picker"),
         containerColor = FlowpayDarkGray,
         title = {
             Row(
@@ -103,7 +108,7 @@ fun ContactPickerDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Select Contact",
+                    stringResource(R.string.polish_contacts_title),
                     color = Color.White,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold
@@ -111,7 +116,7 @@ fun ContactPickerDialog(
                 IconButton(onClick = onDismiss) {
                     Icon(
                         imageVector = Icons.Default.Close,
-                        contentDescription = "Close",
+                        contentDescription = stringResource(R.string.polish_contacts_close),
                         tint = FlowpayTextLightGray
                     )
                 }
@@ -119,7 +124,7 @@ fun ContactPickerDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxSize()
             ) {
                 // Search bar
                 OutlinedTextField(
@@ -129,12 +134,12 @@ fun ContactPickerDialog(
                         .fillMaxWidth()
                         .padding(bottom = 16.dp),
                     placeholder = {
-                        Text(stringResource(R.string.contacts_search_hint), color = FlowpayTextGray)
+                        Text(stringResource(R.string.contacts_search_hint), color = FlowpayOnboardingSecondary)
                     },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Default.Search,
-                            contentDescription = "Search",
+                            contentDescription = null,
                             tint = FlowpayTextLightGray
                         )
                     },
@@ -155,25 +160,40 @@ fun ContactPickerDialog(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(300.dp),
+                            .weight(1f),
                         contentAlignment = Alignment.Center
                     ) {
                         CircularProgressIndicator(color = LocalFlowpayAccentTheme.current.accent)
+                    }
+                } else if (loadFailed) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            stringResource(R.string.polish_contacts_failed),
+                            color = FlowpayOnboardingSecondary,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                        )
+                        TextButton(onClick = { reload++ }) { Text(stringResource(R.string.polish_contacts_retry)) }
                     }
                 } else if (filteredContacts.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(300.dp),
+                            .weight(1f),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (searchQuery.isEmpty()) {
-                                "No contacts found"
-                            } else {
-                                "No matches for \"$searchQuery\""
-                            },
-                            color = FlowpayTextGray,
+                            text = stringResource(
+                                if (searchQuery.isBlank()) {
+                                    R.string.polish_contacts_empty
+                                } else {
+                                    R.string.polish_contacts_no_matches
+                                }
+                            ),
+                            color = FlowpayOnboardingSecondary,
                             fontSize = 16.sp
                         )
                     }
@@ -181,9 +201,9 @@ fun ContactPickerDialog(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(400.dp)
+                            .weight(1f)
                     ) {
-                        items(filteredContacts) { contact ->
+                        items(filteredContacts, key = { it.phoneNumber }) { contact ->
                             ContactItem(
                                 contact = contact,
                                 onClick = {
@@ -198,6 +218,23 @@ fun ContactPickerDialog(
         },
         confirmButton = {}
     )
+}
+
+internal fun filterContacts(contacts: List<Contact>, query: String): List<Contact> {
+    val term = query.trim()
+    if (term.isEmpty()) return contacts
+    val digits = term.filter(Char::isDigit)
+    val hasCountryCode = digits.length == INDIAN_NUMBER_WITH_COUNTRY_CODE_LENGTH &&
+        digits.startsWith(INDIAN_COUNTRY_CODE)
+    val number = if (hasCountryCode) {
+        digits.drop(INDIAN_COUNTRY_CODE.length)
+    } else {
+        digits
+    }
+    return contacts.filter { contact ->
+        contact.name.contains(term, ignoreCase = true) ||
+            (number.isNotEmpty() && term.all { it.isDigit() || it in "+- ()" } && contact.phoneNumber.contains(number))
+    }
 }
 
 /**
@@ -302,12 +339,8 @@ suspend fun loadContacts(contentResolver: ContentResolver): List<Contact> = with
             val name = it.getString(nameColumn) ?: "Unknown"
             val number = it.getString(numberColumn) ?: ""
 
-            // Clean the phone number (remove spaces, dashes, brackets, etc.)
-            val cleanedNumber = number.replace(Regex("[^0-9+]"), "")
-                .replace("+91", "") // Remove country code
-                .takeLast(10) // Get last 10 digits for Indian numbers
-
-            if (cleanedNumber.length == 10) {
+            val cleanedNumber = PaymentPhoneInput.completeNumber(number)
+            if (cleanedNumber != null) {
                 contactsList.add(Contact(id, name, cleanedNumber))
             }
         }

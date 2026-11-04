@@ -3,6 +3,9 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Required permissions for UPI123 payment system -->
+    <!-- Used only for the optional, one-time installation receipt. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <!-- Lets the in-call overlay's "End call" button actually hang up via TelecomManager.endCall() -->
@@ -11,18 +14,11 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <!-- SMS detection via BroadcastReceiver. READ_SMS is deliberately NOT
-         requested: the app never reads the SMS inbox, it only receives
-         incoming messages while a payment operation is active. -->
-    <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- Payment outcomes are also posted as notifications: the direct
-         result-screen launch from a background receiver rides the
-         overlay-permission exemption and can be silently blocked, and a
-         money outcome must never be unreachable. -->
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Camera features for QR code scanning -->
     <uses-feature android:name="android.hardware.camera" />
     <uses-feature android:name="android.hardware.camera.autofocus" />
@@ -38,6 +34,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Flowpay"
         tools:targetApi="31">
+        <activity android:name=".metrics.InstallCountActivity" android:exported="false" android:theme="@style/Theme.Flowpay" />
 
         <activity
             android:name=".SetupActivity"
@@ -45,6 +42,10 @@
             android:theme="@style/Theme.Flowpay" />
         <activity
             android:name=".TestConfigurationActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Flowpay" />
+        <activity
+            android:name=".AppearanceSetupActivity"
             android:exported="false"
             android:theme="@style/Theme.Flowpay" />
         <activity
@@ -65,14 +66,6 @@
             android:theme="@style/Theme.Flowpay"
             android:screenOrientation="portrait" />
         
-        <!-- Payment Success Activity -->
-        <activity
-            android:name=".ui.activities.PaymentResultActivity"
-            android:exported="false"
-            android:theme="@style/PaymentSuccessTheme"
-            android:screenOrientation="portrait"
-            android:launchMode="singleTask" />
-        
         <!-- Transaction History Activity -->
         <activity
             android:name=".ui.activities.TransactionHistoryActivity"
@@ -80,6 +73,8 @@
             android:theme="@style/Theme.Flowpay"
             android:screenOrientation="portrait" />
         
+        <activity android:name=".ui.activities.PrivacyActivity" android:exported="false" android:theme="@style/Theme.Flowpay" />
+
         <!-- Settings Activity -->
         <activity
             android:name=".ui.activities.SettingsActivity"
@@ -99,6 +94,7 @@
             android:enabled="true"
             android:exported="false" />
 
+
         <!-- SMS BroadcastReceiver — the single SMS ingestion path -->
         <receiver
             android:name=".receivers.SimpleSMSReceiver"
@@ -108,7 +104,8 @@
                 <action android:name="android.provider.Telephony.SMS_RECEIVED" />
             </intent-filter>
         </receiver>
-
+        <activity android:name=".ui.activities.PaymentResultActivity" android:exported="false"
+            android:launchMode="singleTask" android:theme="@style/PaymentSuccessTheme" />
     </application>
 
 </manifest>

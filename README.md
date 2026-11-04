@@ -1,155 +1,126 @@
-# Flowpay - Payments Without Internet
-
-*An Android app that brings UPI payments to users with no internet, using `*99#` USSD and UPI 123Pay (IVR) rails.*
-
-![Build](https://github.com/Flowpayup/Payments-Without-Internet/actions/workflows/build.yml/badge.svg)
-![License](https://img.shields.io/badge/license-Apache_2.0-blue.svg)
-![Status](https://img.shields.io/badge/status-active-brightgreen)
-
-Flowpay tackles a problem millions of people in India hit every day: UPI payments break the moment the internet drops. It puts a clean, smartphone-native UI on top of the offline payment rails — `*99#` USSD and UPI 123Pay — that already ship on every Indian phone but stay buried behind menus almost nobody uses.
-
-<p align="center">
-  <img src="docs/home.png" alt="Flowpay home screen — offline UPI payments via Scan QR or Pay Contact" width="300">
+<p>
+  <a href="https://www.flowpayup.com/"><picture><source media="(prefers-color-scheme: light)" srcset="docs/readme/wordmark-light-theme.png"><img src="docs/readme/wordmark-white.png" width="200" alt="Flowpay"></picture></a>
 </p>
 
----
+# Payments without internet
 
-## What it does
+*An Android app for UPI payments over `*99#` USSD and UPI 123PAY.*
 
-Flowpay wraps the two offline UPI rails that already exist on every Indian smartphone but are buried behind UX so poor that almost nobody uses them:
+UPI payments can stop before a transaction even begins: the phone has a cellular signal, but the app cannot connect over mobile data. Flowpay gives Android users a way into the USSD and voice-based payment services that already exist, through a familiar interface for scanning a QR code or paying a phone number.
 
-- **`*99#` USSD flow** — dial the shortcode, navigate the menu, send money. Flowpay places the call and gives the user a payment UI to start from.
-- **UPI 123Pay IVR flow** — the call-based payment flow NPCI launched in 2022 for feature phones. Flowpay builds and validates the DTMF payload, places the call, tracks call state throughout, and keeps an on-screen guide in front of the user for the duration.
+No Flowpay account. No wallet to top up. **No mobile data or Wi-Fi needed to pay.** Just one bar of cellular signal to get started.
 
-Each entry point uses the rail that fits it:
+**[Build the app](#build-from-source)** &nbsp; · &nbsp; [How it works](#what-it-does) &nbsp; · &nbsp; [Read the code](#reading-the-code) &nbsp; · &nbsp; [Website](https://www.flowpayup.com/)
 
-- **Scan QR** → dials `*99*1*3#`, the USSD scan-to-pay branch.
-- **Pay Contact** (manual entry) → places a **UPI 123Pay IVR call** to NPCI's published service number, with the payee and amount carried as DTMF.
-
-### Why both rails
-
-`*99#` USSD does not work on Jio. USSD rides the legacy GSM signalling channel, and Jio is an all-IP (VoLTE) network that never carried it — which is precisely the gap NPCI built UPI 123Pay to close.
-
-So Flowpay ships both. Jio users get the full offline payment experience through the 123Pay IVR rail, with nothing removed and no feature compromise; the USSD rail serves the operators where it does work. Using two rails instead of one is what makes "payments without internet" true for every Indian SIM rather than most of them.
-
-Both rails work without internet. Both are usable today on any Indian SIM with any UPI-linked bank account. No registration with Flowpay, no server, no account creation.
-
-**Flowpay uses no accessibility service** — it cannot read your screen or any other app. It never sees your UPI PIN, which is entered directly into your bank's IVR/dialer flow; the app only triggers the dialer and reads bank-confirmation SMS locally on the device.
-
-## Prerequisites
-
-To actually run a transaction end-to-end you need:
-
-- An Android device running **Android 10 (API 29)** or higher
-- An **Indian SIM** in slot 1 (with dual-SIM support optional)
-- A **bank account linked to UPI** via the standard issuer process — same as any UPI app
+<p align="center">
+  <img src="docs/readme/home-rounded.png" width="300" alt="Flowpay home screen in red and black, with payment shortcuts and recent payments">
+</p>
 
 ## Why it was built
 
-The starting question was simple: why do UPI payments fail in low-signal areas, and why does the smartphone UX collapse the moment internet drops out?
+The starting question was simple: why should losing mobile data make it so difficult to pay from a smartphone that can still place a call?
 
-The official failure metrics — the publicly reported ~0.7–0.8% technical decline rate — count only transactions that reached a switch and got rejected. They don't count the much larger population: transactions that never initiated because the app couldn't reach the network. That invisible failure population is the actual problem worth solving.
+A declined transaction and a payment that never starts are different problems. If an app cannot connect, the user may never reach the point of entering an amount or authorising a payment. Improving what happens after submission does not solve that earlier failure.
 
-UPI Lite, UPI Lite X, and 123Pay exist on paper as offline rails. In practice, Lite is a wallet (debit-only, no merchant flows for most use cases), Lite X is NFC-only and not meaningfully deployed at consumer scale, and 123Pay's IVR flow is unusable when you're holding a smartphone — nobody listens to voice menus when they could tap a button.
+India already has payment services that work without mobile data. `*99#` uses USSD menus; UPI 123PAY provides a voice-based route. But knowing those services exist is only the beginning. The user still has to find the right entry point, navigate the prompts and work out what happened when the session ends.
 
-Flowpay brings these existing offline rails together behind a single smartphone-native UI, so paying without internet is something a user can actually do.
+That is the part Flowpay works on. It brings recipient selection, QR scanning and payment guidance into an Android interface, while the bank’s USSD or voice flow handles the payment. Cellular coverage, bank support and operator support still apply, but the user has a place to start.
+
+## What it does
+
+Flowpay brings two existing payment routes into one app:
+
+- **Scan QR → `*99#` USSD.** Scan a UPI QR code and follow the bank’s payment menu in the dialler.
+- **Pay Contact → UPI 123PAY.** Choose a contact or paste a phone number, enter the amount, and follow the call-based payment flow. An on-screen guide keeps the steps in view.
+
+Your bank handles the payment. Flowpay does not hold your money or read your UPI PIN.
+
+### Why both routes
+
+USSD and voice calls have different network requirements. `*99#` is unavailable on Jio; the phone-number route uses UPI 123PAY, including on Jio where supported. Availability depends on your bank and operator, so setup checks matter.
+
+### Inside the app
+
+- **From setup to payment.** Select your bank and SIM, then set up the payment routes available to you. During a call, an on-screen guide keeps the instructions visible alongside your progress.
+- **Start with a QR code or a phone number.** Open the scanner from the home screen, choose someone from your contacts, or paste a number and enter the amount.
+- **Keep a record on your phone.** Matching bank messages supply the payment result. Confirmed records stay together in recent payments on your phone.
+
+## Get started
+
+Build the SMS version using the instructions below. Neither of these APKs is published yet. The separate version without SMS access is kept outside this source release.
+
+You need:
+
+- **Android 10 or later.**
+- An **Indian SIM linked to your UPI-enabled bank account**.
+- **Cellular coverage** and support for your chosen payment route.
+
+Choose your bank and SIM, then complete payment setup. Downloading source and build dependencies requires internet; the payment routes use USSD or voice calls.
 
 ## Engineering notes
 
-Telco-era rails don't give you much to work with. Here's what Flowpay had to solve:
+The difficult part is keeping a payment understandable across an app, the system dialler and a bank’s prompts.
 
-**USSD is slow by design.** Each `*99#` interaction is a synchronous menu walk over GSM signalling — round trips take roughly a minute, and the menus aren't built for programmatic traversal, so the flow accounts for telco session timeouts and rate limits.
+**The app does not own the whole flow.** USSD menus and voice calls run outside Flowpay. A hand-off to the dialler is unavoidable, so the app provides an on-screen guide during calls. It does not use an accessibility service to read or control another app.
 
-**123Pay's IVR was built for feature phones.** It expects a user holding a phone to their ear, so Flowpay wraps the dialer hand-off with an on-screen guide to keep the experience coherent on a smartphone.
+**A call ending is not a payment confirmation.** These routes do not give Flowpay a reliable success callback. The source version matches incoming bank messages during an active payment window. Duplicate messages do not create duplicate results. A missing confirmation does not prove that a payment failed.
 
-**The rails don't expose a clean transaction lifecycle.** Neither flow hands the app a reliable success/failure callback, so Flowpay infers the outcome from the bank's confirmation SMS rather than from call state alone.
+**History stays on the device.** Payment records use Room with SQLCipher encryption. The database secret is protected through Android Keystore, and the database and key material are excluded from cloud backup and device transfer.
 
+**Your PIN stays with your bank.** Enter it in the bank’s USSD or call flow. Flowpay does not read or store it. The offline release build does not declare the Internet permission.
+
+Your payment history is a personal record, not a bank receipt. If an outcome is unclear, check with your bank or the recipient before trying again.
+
+<details>
+<summary><strong>Check the APK yourself</strong></summary>
+
+Use Android SDK tools to inspect a locally built APK:
+
+```sh
+apkanalyzer manifest permissions Flowpay.apk
+apksigner verify --print-certs Flowpay.apk
+```
+
+Release builds require your signing key. No signing keys or APK files are included in this repository.
+
+Camera access supports QR scanning; contacts access supports recipient selection. Phone and SIM access support setup and calls. Display-over-other-apps access supports the call guide.
+
+</details>
 
 ## Reading the code
 
-```
-app/src/main/java/com/flowpay/app/
-├── FlowpayApplication.kt        # process entry; owns AppContainer
-├── MainActivity.kt              # home screen (Compose), entry to all payment flows
-├── SetupActivity.kt             # first-run setup: bank, primary SIM, disclaimer
-├── TestConfigurationActivity.kt # post-setup connectivity test
-├── payment/                     # ← the money path
-│   ├── PaymentSessionManager.kt # payment lifecycle; the only writer of PaymentState
-│   ├── PaymentWindowObserver.kt # closes the SMS window when a payment is cancelled
-│   ├── Upi123CallStringBuilder.kt # builds + validates the 123Pay DTMF string
-│   ├── InvalidReasonMessages.kt # maps a rejection Reason to user-facing copy
-│   └── sms/SmsTransactionParser.kt # bank-SMS parsing (pure, Context-free)
-├── receivers/
-│   ├── SimpleSMSReceiver.kt     # priority-999 SMS broadcast receiver (PDU extraction)
-│   ├── SmsIngestionPipeline.kt  # shared SMS → transaction pipeline
-│   └── PaymentResultNotifier.kt # guaranteed-reachable outcome notification
-├── helpers/
-│   ├── TransactionDetector.kt   # SMS operation window + dedup
-│   ├── MainActivityHelper.kt    # transfer orchestration + permission gating
-│   └── SetupHelper.kt           # carrier capability + setup state
-├── telephony/CallStateCoordinator.kt # single telephony listener for the app
-├── managers/
-│   ├── CallManager.kt           # places the dial, monitors call state, restores audio
-│   └── PermissionManager.kt     # runtime-permission helper
-├── services/
-│   └── CallOverlayService.kt    # 40s on-call confirmation overlay
-├── features/qr_scanner/         # CameraX + ZXing QR scanner
-├── data/                        # Room entities + DAO, SQLCipher key management
-├── repository/                  # local-only transaction persistence
-├── states/PaymentState.kt       # the payment state machine
-├── di/AppContainer.kt           # hand-rolled DI container
-├── viewmodel/                   # Compose-facing state holders
-├── constants/                   # app-wide constants
-├── utils/CurrencyFormat.kt      # the one place a rupee amount is grouped
-└── ui/                          # remaining Compose screens (transactions, settings, …)
-```
+**This source includes SMS confirmation. The separate APK without SMS access remains unpublished.** Incoming messages are processed only during a payment attempt; the app does not read the inbox.
 
-The pieces worth reading if you're poking around:
+Flowpay is built with Kotlin and Jetpack Compose, with Room for local persistence and CameraX + ZXing for QR scanning. Start here:
 
-- **`payment/sms/SmsTransactionParser.kt`** — the bank-SMS parser. The hardest part of the project; every bank's receipt format is different, and it decides whether a payment is reported as succeeded or failed. Pure and Context-free, so it is directly unit-testable.
-- **`payment/PaymentSessionManager.kt`** + **`receivers/SmsIngestionPipeline.kt`** — the payment lifecycle and the path from a received SMS to a stored outcome. Between them they own every rule about what gets recorded.
-- **`helpers/TransactionDetector.kt`** — the SharedPreferences-backed operation window that gates *when* incoming SMS may be inspected at all, plus cross-pipeline dedup. It delegates all message matching to the parser above.
-- **`managers/CallManager.kt`** — handles the dialer interaction for both rails, including call-state monitoring and the timeout/retry logic that ended up being most of the complexity.
-- **`services/CallOverlayService.kt`** — the floating overlay shown during a call so the user has a UI anchor instead of just the system dialer.
-- **`AndroidManifest.xml`** — the permission set is deliberately small and payment-scoped: phone (call + phone state + answer, for the overlay's End-call button), SMS, camera, contacts, overlay, notifications, plus vibrate and modify-audio-settings. No location, no storage, and — notably — **no INTERNET permission**.
+| File | What to look for |
+| :--- | :--- |
+| [`payment/Upi123CallStringBuilder.kt`](app/src/main/java/com/flowpay/app/payment/Upi123CallStringBuilder.kt) | Recipient and amount validation before constructing the call’s DTMF string. |
+| [`payment/PaymentSessionManager.kt`](app/src/main/java/com/flowpay/app/payment/PaymentSessionManager.kt) | Payment lifecycle and state transitions. |
+| [`managers/CallManager.kt`](app/src/main/java/com/flowpay/app/managers/CallManager.kt) | Dialler interaction, call state and audio restoration. |
+| [`services/CallOverlayService.kt`](app/src/main/java/com/flowpay/app/services/CallOverlayService.kt) | The on-screen guide during a call. |
 
-## Stack
+## Build from source
 
-- **Kotlin 2.1**, Jetpack Compose (Material 3)
-- **Min SDK 29** (Android 10), **target/compile SDK 35**
-- **Local-only persistence** in SQLite via Room
-- **QR scanning** via ZXing (`com.google.zxing:core`, Apache-2.0) + CameraX
-- No backend, no analytics, no telemetry, no third-party SDKs that talk to the internet
+Use JDK 17, Android SDK 36 and Build Tools 35.0.0. With `ANDROID_HOME` set:
 
-## Running it
-
-```bash
+```sh
 git clone https://github.com/Flowpayup/Payments-Without-Internet.git
 cd Payments-Without-Internet
-echo "sdk.dir=$ANDROID_HOME" > local.properties
-./gradlew installDebug
+printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+./gradlew assembleDebug
 ```
 
-That's it. The build is self-contained — every dependency comes from public Maven repos.
+The debug APK is in `app/build/outputs/apk/debug/`. Use `./gradlew installDebug` with an Android device connected to install it. Dependency downloads require internet.
 
-First launch routes through Setup → connectivity test → home screen.
+See the [architecture](docs/ARCHITECTURE.md), [testing notes](docs/TESTING.md) and [contribution guide](CONTRIBUTING.md) for implementation details.
 
-If you want to skim the code without running it, the build also works without an Android device — `./gradlew assembleDebug` produces a working APK in `app/build/outputs/apk/debug/`.
-
-**Signed release build:** copy `keystore.properties.example` to `keystore.properties`, fill in your signing-key details, then run `./gradlew assembleRelease`. The `keystore.properties` file and any `*.jks`/`*.keystore` files are gitignored, so signing material is never committed. Without a keystore, `assembleRelease` stops rather than handing you an unsigned, uninstallable APK — pass `-PallowUnsigned` if that's what you actually want.
-
-**Android app:** we'll be sharing an updated version of Flowpay on [GitHub Releases](https://github.com/Flowpayup/Payments-Without-Internet/releases). In the meantime, you can build from source using the steps above.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for code style and PR conventions, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the system fits together, [docs/FAQ.md](docs/FAQ.md) for the trust/permissions questions, [docs/TESTING.md](docs/TESTING.md) for how outcomes are verified, [SECURITY.md](SECURITY.md) for vulnerability disclosure, [CHANGELOG.md](CHANGELOG.md) for release history, [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community standards, and [LEGAL.md](LEGAL.md) for the full terms.
+**Found an edge case?** [Open an issue](https://github.com/Flowpayup/Payments-Without-Internet/issues) with the app version, device, Android version and steps to reproduce it. Carrier-specific failures and interrupted payment flows are especially useful. Leave payment details and PINs out. Report vulnerabilities through [Security](SECURITY.md).
 
 ## License
 
-Apache License 2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
-
-You may use, modify, and redistribute this code under the terms of the Apache License 2.0. The license includes an explicit patent grant. There is no warranty of any kind.
+Apache License 2.0. See [LICENSE](LICENSE), [NOTICE](NOTICE) and [LEGAL.md](LEGAL.md). Flowpay is an independent project, not affiliated with a bank or telecom operator.
 
 ---
 
-## Legal
-
-Full terms — no warranty, no affiliation with any bank or telecom, liability, and compliance — are in [LEGAL.md](LEGAL.md). By using, building, modifying, redistributing, or otherwise interacting with this software, you acknowledge that you have read, understood, and agreed to those terms.
+[Website](https://www.flowpayup.com/) · [Instagram](https://www.instagram.com/flowpayup/) · [GitHub Releases](https://github.com/Flowpayup/Payments-Without-Internet/releases)

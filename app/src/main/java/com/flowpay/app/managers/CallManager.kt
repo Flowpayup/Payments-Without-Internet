@@ -198,7 +198,7 @@ class CallManager(private val context: Context) {
         val encodedUssdCode = Uri.encode(ussdCode)
         val intent = Intent(Intent.ACTION_CALL).apply {
             data = Uri.parse("tel:$encodedUssdCode")
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            if (context !is android.app.Activity) flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
 
         try {

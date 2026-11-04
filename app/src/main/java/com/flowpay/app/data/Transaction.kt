@@ -7,14 +7,6 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-/**
- * Room entity for storing transaction data.
- *
- * The primary key is a client-generated UUID created when the payment is
- * initiated; the bank's own reference number from the confirming SMS is
- * stored separately in [bankRef]. Lifecycle values for [status] are the
- * constants in [TransactionStatus].
- */
 @Entity(
     tableName = "transactions",
     indices = [Index("timestamp"), Index("status")]
@@ -25,12 +17,8 @@ data class Transaction(
     val amount: String,
     val status: String,
     val bankName: String,
-    /**
-     * Privacy-safe summary ("₹500 debited — HDFC Bank · Ref …") built from
-     * parsed fields. Raw SMS bodies are deliberately NOT stored (v3
-     * migration removed them); the verbatim message stays in the user's
-     * SMS inbox.
-     */
+
+    // Privacy-safe summary from parsed fields; never stores the raw SMS body.
     val smsExcerpt: String,
     val timestamp: Long = System.currentTimeMillis(),
     val upiId: String? = null,
@@ -45,16 +33,39 @@ data class Transaction(
     /**
      * Convert to PaymentDetails for UI compatibility
      */
+    val displayRecipient: String?
+        get() = recipientName?.trim()?.takeIf { it.isNotEmpty() }?.let { name ->
+            if ('@' in name || name.none { it.isLetter() }) {
+                name
+            } else {
+                Regex("\\p{L}[\\p{L}\\p{M}]*").replace(name) { word ->
+                    word.value.lowercase(java.util.Locale.ROOT).replaceFirstChar { it.titlecase(java.util.Locale.ROOT) }
+                }
+            }
+        }
+
+    /** The same identity fallback is used by every transaction surface. */
+    val recipientLabel: String?
+        get() = displayRecipient
+            ?: phoneNumber?.trim()?.takeIf { it.isNotEmpty() }
+            ?: upiId?.trim()?.takeIf { it.isNotEmpty() }
+
     fun toPaymentDetails(): PaymentDetails {
         return PaymentDetails(
             id = transactionId,
-            recipientName = recipientName,
+            recipientName = recipientLabel,
             phoneNumber = phoneNumber ?: "",
             amount = amount.toDoubleOrNull() ?: 0.0,
             timestamp = timestamp,
+            amountRecorded = amount.isNotBlank(),
+            userConfirmed = when (status) {
+                "USER_CONFIRMED" -> true
+                "USER_NOT_CONFIRMED" -> false
+                else -> null
+            },
             status = when (status.uppercase()) {
                 "SUCCESS", "SUCCESSFUL", "COMPLETED" -> PaymentStatus.COMPLETED
-                "UNVERIFIED" -> PaymentStatus.UNVERIFIED
+                "UNVERIFIED", "USER_CONFIRMED", "USER_NOT_CONFIRMED" -> PaymentStatus.UNVERIFIED
                 "NEEDS_REVIEW" -> PaymentStatus.NEEDS_REVIEW
                 "PENDING" -> PaymentStatus.PENDING
                 "CANCELLED" -> PaymentStatus.CANCELLED
@@ -63,10 +74,6 @@ data class Transaction(
             }
         )
     }
-
-    /**
-     * Convert from SimpleTransaction
-     */
     companion object {
         fun fromSimpleTransaction(simpleTransaction: com.flowpay.app.payment.sms.SimpleTransaction): Transaction {
             return Transaction(

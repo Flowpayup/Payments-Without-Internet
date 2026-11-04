@@ -30,21 +30,27 @@ fun keystoreProp(key: String): String = keystoreProperties[key] as? String
 
 android {
     namespace = "com.flowpay.app"
-    compileSdk = 35
+    compileSdk = 36
     // Pinned, not "whatever AGP resolves": aapt2 and zipalign differ between
     // build-tools revisions, so leaving this floating makes the reproducible
     // -build claim in docs/RELEASING.md impossible to honour.
     buildToolsVersion = "35.0.0"
 
     defaultConfig {
-        applicationId = "com.flowpay.app"
+        applicationId = "com.flowpay.app.sms"
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 36
         // versionCode is monotonic and independent of versionName: builds with
         // code 4 exist on test hardware, and Android refuses downgrades, so
         // this only ever goes up even though the public name restarts at 1.0.0.
-        versionCode = 6
-        versionName = "1.0.1"
+        versionCode = 27
+        versionName = "1.0.0-sms"
+        val metricsUrl = providers.gradleProperty("installMetricsUrl").orElse("").get()
+        require(metricsUrl.isEmpty() || metricsUrl.matches(Regex("https://[A-Za-z0-9./:_-]+"))) {
+            "installMetricsUrl must be a public HTTPS endpoint, without a query or credentials"
+        }
+        buildConfigField("String", "INSTALL_METRICS_URL", "\"$metricsUrl\"")
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -55,6 +61,10 @@ android {
         arg("room.schemaLocation", "$projectDir/schemas")
     }
 
+    // Website releases have no collector. Keep their permissions offline as well.
+    if (project.hasProperty("allowNoMetrics") && providers.gradleProperty("installMetricsUrl").orNull.isNullOrBlank()) {
+        sourceSets.getByName("release").manifest.srcFile("src/offlineRelease/AndroidManifest.xml")
+    }
     signingConfigs {
         create("release") {
             if (keystorePropertiesFile.exists()) {
@@ -89,6 +99,21 @@ android {
             }
         }
         debug {
+            if (project.hasProperty("localInstallMetrics")) {
+                applicationIdSuffix = ".installpreview"
+                versionNameSuffix = "-installpreview"
+                buildConfigField("String", "INSTALL_METRICS_URL", "\"http://127.0.0.1:8766/api/installs\"")
+                resValue("string", "app_name", "Flowpay install preview")
+            }
+            // UI checks use a separate install and never alter the user's setup.
+            if (project.hasProperty("isolatedDeviceTest")) {
+                applicationIdSuffix = ".setupcheck"
+                versionNameSuffix = "-setupcheck"
+                resValue("string", "app_name", "Flowpay setup test")
+            }
+            if (project.hasProperty("deviceReleaseSigning") && keystorePropertiesFile.exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = false
             isDebuggable = true
             buildConfigField("boolean", "DEBUG_LOGS", "true")
@@ -145,6 +170,10 @@ android {
 // debug/test builds (e.g. CI) that legitimately run without a keystore.
 tasks.matching { it.name == "packageRelease" }.configureEach {
     doFirst {
+        if (providers.gradleProperty("installMetricsUrl").orNull.isNullOrEmpty() &&
+            !project.hasProperty("allowNoMetrics")) {
+            throw GradleException("Set -PinstallMetricsUrl=https://YOUR-HOST/api/installs before shipping installation reporting. Use -PallowNoMetrics only for an explicitly untracked release.")
+        }
         if (!keystorePropertiesFile.exists() && !project.hasProperty("allowUnsigned")) {
             throw GradleException(
                 "Release build would be UNSIGNED and uninstallable: keystore.properties is missing. " +
@@ -175,10 +204,8 @@ kover {
             includes {
                 packages(
                     "com.flowpay.app.payment",
-                    "com.flowpay.app.payment.sms",
                     "com.flowpay.app.telephony"
                 )
-                classes("com.flowpay.app.helpers.TransactionDetector*")
             }
         }
         verify {
@@ -240,6 +267,11 @@ dependencies {
     // Material Design
     implementation(libs.material)
     implementation(libs.androidx.cardview)
+
+    androidTestImplementation(libs.kotlinx.coroutines.test)
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

@@ -12,6 +12,9 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
+    <View android:layout_width="match_parent" android:layout_height="match_parent"
+        android:background="@color/scanner_scrim" android:importantForAccessibility="no" />
+
     <!-- Scanner Frame: four rounded corner brackets -->
     <FrameLayout
         android:id="@+id/scannerOverlay"
@@ -86,7 +89,7 @@
             android:background="@drawable/bottom_action_button_bg"
             android:src="@drawable/ic_flash_off"
             android:scaleType="centerInside"
-            android:padding="18dp"
+            android:padding="20dp"
             android:contentDescription="@string/qr_torch"
             app:tint="@color/white" />
 
@@ -100,36 +103,20 @@
             android:background="@drawable/bottom_action_button_bg"
             android:src="@drawable/ic_gallery"
             android:scaleType="centerInside"
-            android:padding="18dp"
+            android:padding="20dp"
             android:contentDescription="@string/qr_pick_from_gallery"
             app:tint="@color/white" />
 
     </LinearLayout>
 
-    <!-- Hidden: top bar (back + title) — kept for code refs -->
-    <FrameLayout
-        android:id="@+id/topBar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingTop="52dp"
-        android:paddingBottom="12dp"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:visibility="gone"
-        app:layout_constraintTop_toTopOf="parent">
-
-        <ImageButton
-            android:id="@+id/btnBack"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_gravity="start|center_vertical"
-            android:background="@drawable/bottom_action_button_bg"
-            android:src="@drawable/ic_close"
-            android:scaleType="centerInside"
-            android:padding="10dp"
-            android:contentDescription="@null"
-            app:tint="@color/white" />
-
+    <!-- Web scanner: small close control at the top-right. -->
+    <FrameLayout android:id="@+id/topBar" android:layout_width="0dp" android:layout_height="48dp"
+        android:layout_marginHorizontal="20dp" app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent">
+        <ImageButton android:id="@+id/btnBack" android:layout_width="48dp" android:layout_height="48dp"
+            android:layout_gravity="end" android:background="@drawable/bottom_action_button_bg"
+            android:src="@drawable/ic_close" android:scaleType="centerInside" android:padding="15dp"
+            android:contentDescription="@string/qr_close_scanner" app:tint="@color/white" />
     </FrameLayout>
 
     <!-- Hidden: Instructions Box — shown on black screen after QR scan -->
@@ -221,11 +208,13 @@
         android:background="@drawable/scan_error_banner_bg"
         android:textColor="@color/white"
         android:textSize="14sp"
-        android:lineSpacingExtra="2dp"
+        android:lineSpacingExtra="6dp"
+        android:fontFamily="sans-serif"
+        android:accessibilityLiveRegion="polite"
         android:padding="16dp"
         android:gravity="center"
         android:layout_marginHorizontal="24dp"
-        android:layout_marginBottom="20dp"
+        android:layout_marginBottom="24dp"
         app:layout_constraintBottom_toTopOf="@+id/bottomActionBar"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
@@ -237,28 +226,41 @@
         android:layout_height="wrap_content"
         android:textColor="@color/white"
         android:textSize="16sp"
-        android:lineSpacingExtra="4dp"
+        android:lineSpacingExtra="6dp"
         android:gravity="center"
         android:textAlignment="center"
         android:visibility="gone"
-        android:layout_marginTop="28dp"
-        android:layout_marginStart="20dp"
-        android:layout_marginEnd="20dp"
-        app:layout_constraintTop_toBottomOf="@+id/instructionsBox"
+        android:layout_marginTop="32dp"
+        android:layout_marginStart="32dp"
+        android:layout_marginEnd="32dp"
+        app:layout_constraintTop_toBottomOf="@id/instructionsBox"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
+
+    <LinearLayout android:id="@+id/qrOutcomePanel" android:layout_width="0dp" android:layout_height="wrap_content"
+        android:orientation="vertical" android:visibility="gone" android:layout_marginHorizontal="20dp"
+        android:layout_marginTop="28dp" android:layout_marginBottom="20dp" android:gravity="center_horizontal"
+        app:layout_constraintTop_toBottomOf="@id/tvStatus" app:layout_constraintBottom_toTopOf="@id/btnTerminate"
+        app:layout_constraintVertical_bias="0.35" app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/qr_payment_outcome_title"
+            android:fontFamily="sans-serif-medium" android:textSize="22sp" android:textColor="@color/white" android:gravity="center" android:accessibilityHeading="true"/>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/qr_payment_outcome_hint"
+            android:layout_marginTop="10dp" android:layout_marginBottom="24dp" android:textSize="14sp" android:lineSpacingExtra="3dp"
+            android:textColor="@color/payment_body" android:gravity="center"/>
+        <include layout="@layout/payment_outcome_buttons" android:layout_width="match_parent" android:layout_height="wrap_content"/>
+        <TextView android:id="@+id/qrOutcomeError" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="12dp" android:visibility="gone" android:text="@string/payment_save_error" android:textColor="@color/payment_body"
+            android:textSize="13sp" android:gravity="center" android:accessibilityLiveRegion="polite"/>
+    </LinearLayout>
 
     <!-- Hidden: Terminate Button -->
     <ImageButton
         android:id="@+id/btnTerminate"
-        android:layout_width="56dp"
-        android:layout_height="56dp"
-        android:background="@drawable/terminate_button_background"
-        android:src="@drawable/ic_close"
-        android:visibility="gone"
-        android:layout_marginBottom="48dp"
-        android:padding="12dp"
-        android:contentDescription="@null"
+        android:layout_width="56dp" android:layout_height="56dp"
+        android:background="@drawable/qr_close_circle" android:src="@drawable/ic_close"
+        android:padding="13dp" android:scaleType="fitCenter"
+        android:visibility="gone" android:layout_marginBottom="56dp"
+        android:contentDescription="@string/manual_return_label"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent" />

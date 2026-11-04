@@ -65,8 +65,8 @@
 
                 <!-- Circular Background for Tick -->
                 <FrameLayout
-                    android:layout_width="120dp"
-                    android:layout_height="120dp">
+                    android:layout_width="80dp"
+                    android:layout_height="80dp">
 
                     <View
                         android:id="@+id/iv_status_circle"
@@ -76,8 +76,8 @@
 
                     <ImageView
                         android:id="@+id/iv_success_tick"
-                        android:layout_width="60dp"
-                        android:layout_height="60dp"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
                         android:layout_gravity="center"
                         android:src="@drawable/ic_check_white"
                         android:tint="@android:color/white"
@@ -88,12 +88,14 @@
                 <!-- Status Text -->
                 <TextView
                     android:id="@+id/tv_status"
-                    android:layout_width="wrap_content"
+                    android:layout_marginHorizontal="24dp"
+                    android:gravity="center"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="32dp"
+                    android:layout_marginTop="20dp"
                     android:text="@string/payment_status_success"
                     android:textColor="@color/transaction_primary"
-                    android:textSize="24sp"
+                    android:textSize="31sp"
                     android:fontFamily="sans-serif-medium" />
 
                 <!-- Amount — the number the screen exists to report, so it
@@ -138,8 +140,8 @@
                 android:layout_marginTop="28dp"
                 android:layout_marginStart="24dp"
                 android:layout_marginEnd="24dp"
-                app:cardBackgroundColor="@color/surface_deep_dark"
-                app:cardCornerRadius="16dp"
+                app:cardBackgroundColor="@color/result_card_surface"
+                app:cardCornerRadius="22dp"
                 app:cardElevation="0dp">
 
                 <LinearLayout
@@ -162,7 +164,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             tools:text="@string/recipient_paid_to"
-                            android:textColor="@color/text_secondary_dark"
+                            android:textColor="@color/result_secondary_text"
                             android:textSize="14sp" />
 
                         <TextView
@@ -192,7 +194,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="@string/label_bank"
-                            android:textColor="@color/text_secondary_dark"
+                            android:textColor="@color/result_secondary_text"
                             android:textSize="14sp" />
 
                         <TextView
@@ -220,7 +222,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="@string/label_bank_reference"
-                            android:textColor="@color/text_secondary_dark"
+                            android:textColor="@color/result_secondary_text"
                             android:textSize="14sp" />
 
                         <TextView
@@ -250,7 +252,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="@string/label_date_time"
-                            android:textColor="@color/text_secondary_dark"
+                            android:textColor="@color/result_secondary_text"
                             android:textSize="14sp" />
 
                         <TextView
@@ -279,7 +281,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="@string/label_upi_id"
-                            android:textColor="@color/text_secondary_dark"
+                            android:textColor="@color/result_secondary_text"
                             android:textSize="14sp" />
 
                         <TextView
@@ -321,7 +323,7 @@
                 android:textSize="16sp"
                 android:fontFamily="sans-serif-medium"
                 android:textAllCaps="false"
-                android:elevation="4dp" />
+                android:elevation="0dp" />
 
             <Space
                 android:layout_width="match_parent"

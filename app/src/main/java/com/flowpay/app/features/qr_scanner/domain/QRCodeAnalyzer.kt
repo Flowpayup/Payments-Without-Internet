@@ -5,6 +5,7 @@ package com.flowpay.app.features.qr_scanner.domain
 
 import android.graphics.Bitmap
 import android.graphics.ImageFormat
+import android.os.SystemClock
 import android.util.Log
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -51,7 +52,7 @@ class QRCodeAnalyzer(
             }
 
             val qrCode = decode(imageProxy) ?: return
-            val currentTime = System.currentTimeMillis()
+            val currentTime = SystemClock.elapsedRealtime()
             val isDuplicate = lastDetectedCode == qrCode &&
                 (currentTime - lastDetectionTime) < duplicateDetectionThreshold
             if (isDuplicate) {
@@ -139,18 +140,21 @@ class QRCodeAnalyzer(
          * gallery) — same ZXing pipeline as the live camera analyzer, just
          * fed an RGB bitmap instead of a YUV camera frame.
          */
-        @Suppress("TooGenericExceptionCaught") // gallery images are untrusted input; must never crash the picker flow
         fun decodeBitmap(bitmap: Bitmap): String? {
             val pixels = IntArray(bitmap.width * bitmap.height)
             bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
             val source = RGBLuminanceSource(bitmap.width, bitmap.height, pixels)
+            return decodeStaticSource(source) ?: decodeStaticSource(source.invert())
+        }
+
+        private fun decodeStaticSource(source: LuminanceSource): String? {
             val binaryBitmap = BinaryBitmap(HybridBinarizer(source))
             return try {
                 MultiFormatReader().decode(binaryBitmap, staticImageHints).text
             } catch (expected: ReaderException) {
                 null
-            } catch (e: Exception) {
-                Log.w(TAG, "Gallery QR decode failed unexpectedly: ${e.message}")
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "Gallery QR had invalid decoder data", e)
                 null
             }
         }

@@ -96,6 +96,7 @@ class TransactionDetector private constructor(context: Context) {
         Log.d(TAG, "Starting operation: $operationType")
 
         prefs.edit().apply {
+            clear()
             putBoolean(KEY_ACTIVE, true)
             putLong(KEY_START_TIME, System.currentTimeMillis())
             putString(KEY_OPERATION_TYPE, operationType)

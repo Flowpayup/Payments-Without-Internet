@@ -11,16 +11,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import com.flowpay.app.utils.findComponentActivity
 
-private val DarkColorScheme = darkColorScheme(
-    primary = FlowpayTextWhite,
-    secondary = FlowpayAccentBlue,
-    tertiary = FlowpayAccentGreen,
-    background = FlowpayBlack,
-    surface = FlowpayDarkGray,
-    onBackground = FlowpayTextWhite,
-    onSurface = FlowpayTextWhite
-)
-
 /**
  * Flowpay is deliberately dark-only: the payment overlay, dialogs and home
  * screen are all designed against a black surface. Dynamic (Material You)
@@ -32,6 +22,7 @@ private val DarkColorScheme = darkColorScheme(
 fun FlowpayTheme(
     content: @Composable () -> Unit
 ) {
+    val accent = LocalFlowpayAccentTheme.current
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -43,7 +34,13 @@ fun FlowpayTheme(
     }
 
     MaterialTheme(
-        colorScheme = DarkColorScheme,
+        colorScheme = darkColorScheme(
+            primary = accent.primary, onPrimary = accent.onAccent,
+            secondary = accent.accent, onSecondary = accent.onAccent,
+            tertiary = accent.accentLight, onTertiary = accent.onAccent,
+            background = FlowpayBlack, surface = FlowpayDarkGray,
+            onBackground = FlowpayTextWhite, onSurface = FlowpayTextWhite
+        ),
         typography = Typography,
         content = content
     )

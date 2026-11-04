@@ -3,12 +3,18 @@
 
 package com.flowpay.app
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Bundle
 import android.os.StrictMode
 import android.util.Log
 import com.flowpay.app.data.SettingsRepository
 import com.flowpay.app.di.AppContainer
+import com.flowpay.app.metrics.InstallReporter
 import com.flowpay.app.payment.PaymentSessionManager
 import com.flowpay.app.telephony.CallStateCoordinator
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +42,27 @@ class FlowpayApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (InstallReporter.configured()) {
+            registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+                override fun onActivityResumed(activity: Activity) {
+                    InstallReporter.report(applicationContext)
+                }
+                override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+                override fun onActivityStarted(activity: Activity) = Unit
+                override fun onActivityPaused(activity: Activity) = Unit
+                override fun onActivityStopped(activity: Activity) = Unit
+                override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+                override fun onActivityDestroyed(activity: Activity) = Unit
+            })
+            val network = getSystemService(ConnectivityManager::class.java)
+            network.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                        InstallReporter.report(applicationContext)
+                    }
+                }
+            })
+        }
         // Debug-only tripwire: the first database materialisation (SQLCipher
         // open, Keystore unwrap, upgrade migration) must never run on the
         // main thread — it once did, from this very method. penaltyLog keeps
@@ -53,10 +80,8 @@ class FlowpayApplication : Application() {
         // Discard any PENDING rows whose deadline passed while the app was
         // dead. The store resolves lazily on IO (see LazyTransactionStore),
         // so this no longer opens the database on the main thread.
-        paymentSessionManager.reconcileStalePending()
-        // Close the SMS operation window on cancellation from the process
-        // scope, so it still happens after the overlay service has stopped.
         container.paymentWindowObserver.start()
+        paymentSessionManager.reconcileStalePending()
         Log.d(TAG, "FlowpayApplication initialized")
     }
 }

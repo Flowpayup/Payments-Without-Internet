@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Flowpay</string>
+    <string name="app_name">Flowpay SMS</string>
     
     <!-- Setup Screen Strings -->
     <string name="setup_flowpay">Setup Flowpay</string>
@@ -13,7 +13,7 @@
     <string name="complete_setup">Complete Setup</string>
     <string name="disclaimer">Disclaimer</string>
     <string name="disclaimer_summary">Flowpay never touches your money or your UPI PIN. It only dials your bank\'s *99# / UPI 123 flow for you. Tap to read the full disclaimer.</string>
-    <string name="disclaimer_text">Flowpay is a free, open-source app. It is not a bank, wallet, or payment processor, and it never holds, moves, or has access to your money.\n\nAll Flowpay does is dial for you. It automates your bank\'s *99# / UPI 123 (UPI 123PAY) menu. Every payment is authorised and processed directly by you, your bank, and NPCI over your mobile network, exactly as if you had dialled it yourself. Flowpay is not affiliated with or endorsed by NPCI or any bank.\n\nYour UPI PIN never touches Flowpay. The app does not use Android accessibility services, screen reading, or any form of input capture. You enter your PIN only inside your bank\'s own *99# / IVR flow, where Flowpay cannot see it, intercept it, or store it.\n\nYour data stays on your device. Flowpay reads incoming bank SMS only while a payment is in progress, and only to detect the confirmation. It never uploads your messages, contacts, or transaction history anywhere.\n\nBy continuing, you confirm that you have read and understood this.</string>
+    <string name="disclaimer_text">Flowpay is a free, open-source app. It is not a bank, wallet, or payment processor, and never holds your money.\n\nFlowpay opens the *99# or UPI 123Pay call flow. You authorise payments directly with your bank. Flowpay is not affiliated with NPCI or any bank.\n\nYour UPI PIN is entered only in the bank dialer or IVR flow. Flowpay processes incoming bank SMS only during an active payment attempt. It never reads your inbox or uses accessibility services.\n\nPayment records stay on your device. Payment results are detected from matching bank confirmation messages. Missing messages do not prove that a payment failed. Check with your bank or recipient before retrying.\n\nBy continuing, you confirm that you have read and understood this.</string>
     
     <!-- Bank Names -->
     
@@ -75,7 +75,7 @@
          stand in for, shortened to fit a toast. -->
     <string name="toast_payment_cancelled">Payment cancelled. No payment was processed.</string>
     <string name="toast_payment_failed">Your bank reported the payment as failed.</string>
-    <string name="toast_awaiting_confirmation">Request sent — waiting for your bank\'s confirmation SMS.</string>
+    <string name="toast_awaiting_confirmation">Return to Flowpay to record the outcome.</string>
     <string name="warn_voice_sim_mismatch">Note: this call will use your default calling SIM (%1$s), which doesn\'t look like the %2$s SIM from setup. If the payment fails, switch your default calling SIM.</string>
 
     <!-- Progress and outcome notices from setup and the connectivity test -->
@@ -92,8 +92,8 @@
     <string name="qr_waiting_timeout">No confirmation yet. Returning to the main screen…</string>
     <string name="qr_status_initiating_call">Calling your bank…</string>
     <string name="qr_status_call_initiated">Call started</string>
-    <string name="qr_status_complete_in_dialer">Complete the payment in the dialer, then wait for your bank\'s confirmation SMS. This can take a minute or two.</string>
-    <string name="qr_status_ussd_completed">Waiting for your bank\'s confirmation SMS…</string>
+    <string name="qr_status_complete_in_dialer">Complete the payment in the dialer.</string>
+    <string name="qr_status_ussd_completed">Return to Flowpay to record the outcome.</string>
     <string name="qr_status_terminated">Cancelled. Returning to the main screen…</string>
 
     <!-- Success Messages -->
@@ -110,7 +110,7 @@
     <string name="dialog_failed_title">Transaction Failed</string>
     <string name="dialog_failed_message">Your bank reported the payment as failed. Any debited amount is normally reversed automatically — check your bank if it isn\'t.</string>
     <string name="dialog_awaiting_title">Request Sent</string>
-    <string name="dialog_awaiting_message">Your payment request was sent to the UPI service.\n\nIf your bank calls back, press 1 to confirm and enter your UPI PIN. Flowpay will show the result as soon as your bank\'s confirmation SMS arrives.</string>
+    <string name="dialog_awaiting_message">Complete any bank callback, then return to Flowpay to record your answer.</string>
     <string name="action_ok">OK</string>
     <string name="action_got_it">Got it</string>
     <string name="action_transfer">Transfer</string>
@@ -129,11 +129,11 @@
     <string name="status_label_failed">Failed</string>
 
     <!-- Transaction status explainers -->
-    <string name="status_explainer_pending">Waiting for your bank\'s confirmation SMS.</string>
-    <string name="status_explainer_unverified">No confirmation SMS arrived. The payment may still have gone through — check your bank statement or SMS inbox before retrying.</string>
+    <string name="status_explainer_pending">Waiting for a matching bank confirmation message.</string>
+    <string name="status_explainer_unverified">The outcome is unknown. Check with your bank or recipient before retrying.</string>
     <string name="status_explainer_cancelled">The payment flow ended before completing. No money should have moved.</string>
     <string name="status_explainer_failed">Your bank reported this payment as failed. Any debited amount is normally auto-reversed.</string>
-    <string name="status_explainer_needs_review">A bank SMS arrived during this payment but its amount didn\'t match. Check your bank statement before retrying.</string>
+    <string name="status_explainer_needs_review">Check your bank statement before retrying.</string>
 
     <!-- Payment result notifications -->
     <string name="notif_channel_payment_results">Payment results</string>
@@ -164,8 +164,9 @@
     <string name="overlay_terminate">Cancel payment</string>
     <string name="overlay_connecting">Connecting to the UPI service…</string>
     <string name="overlay_sending_request">Sending your payment request…</string>
+    <string name="overlay_authentication_notice">On the bank callback for this payment, check the amount and recipient. Press 1 to confirm, then enter your UPI PIN when prompted.</string>
     <string name="overlay_pin_notice">Flowpay never asks for your UPI PIN. Your bank will call you — enter your PIN on that call.</string>
-    <string name="overlay_request_sent">Request sent. Waiting for your bank\'s confirmation SMS…</string>
+    <string name="overlay_request_sent">Complete the payment with your bank, then return to Flowpay.</string>
     <string name="amount_rupees">₹%1$s</string>
     <string name="percent_format">%1$d%%</string>
     <string name="cd_payment_outgoing">Outgoing</string>
@@ -175,12 +176,12 @@
          The %1$s is one of the qr_reason_* fragments below, mapped from
          QRCodeParser.Reason. -->
     <string name="qr_invalid_banner">Not a valid UPI payment QR — %1$s. Try another code.</string>
-    <string name="qr_reason_empty">the code is empty</string>
-    <string name="qr_reason_not_upi">it is not a UPI payment code</string>
-    <string name="qr_reason_malformed">the code is malformed</string>
-    <string name="qr_reason_no_payee">it carries no payee address</string>
-    <string name="qr_reason_invalid_payee">its payee address is not valid</string>
-    <string name="qr_reason_invalid_amount">its amount is not valid</string>
+    <string name="qr_reason_empty">Scan a UPI payment QR code.</string>
+    <string name="qr_reason_not_upi">Scan a UPI payment QR code.</string>
+    <string name="qr_reason_malformed">This QR could not be read. Try another UPI QR.</string>
+    <string name="qr_reason_no_payee">This QR does not include a UPI ID.</string>
+    <string name="qr_reason_invalid_payee">This QR contains an invalid UPI ID.</string>
+    <string name="qr_reason_invalid_amount">This QR contains an invalid amount.</string>
     <!-- QR scanner steps -->
     <string name="qr_torch">Torch</string>
     <string name="qr_pick_from_gallery">Scan a QR code from your gallery</string>
@@ -205,7 +206,7 @@
     <string name="contacts_search_hint">Search contacts…</string>
 
     <!-- Home screen -->
-    <string name="home_field_mobile_label">Mobile Number</string>
+    <string name="home_field_mobile_label">Mobile number</string>
     <string name="home_field_mobile_hint">10 digits</string>
     <string name="home_field_amount_label">Amount (₹)</string>
     <string name="home_field_amount_hint">Enter amount</string>
@@ -246,11 +247,11 @@
     <string name="history_group_this_week">This Week</string>
 
     <!-- Transaction detail dialog -->
-    <string name="detail_title">Transaction Details</string>
+    <string name="detail_title">Transaction details</string>
     <string name="detail_delete_confirm_title">Delete this transaction?</string>
     <string name="detail_close">Close</string>
     <string name="detail_label_recipient">Recipient</string>
-    <string name="detail_label_phone_number">Phone Number</string>
+    <string name="detail_label_phone_number">Phone number</string>
     <string name="detail_bank_confirmation">Bank Confirmation</string>
     <string name="detail_delete_transaction">Delete Transaction</string>
 
@@ -279,4 +280,57 @@
     <string name="upi123_dlg_yes">Yes</string>
     <string name="upi123_dlg_already_set_up">I\'ve already set up UPI 123</string>
 
+    <string name="manual_confirmed_label">✓ Confirmed by you</string>
+    <string name="manual_not_confirmed_label">✕ Not confirmed by you</string>
+    <string name="manual_return_label">Close payment guide</string>
+    <string name="payment_callback_title">Watch for a bank call</string>
+    <string name="payment_callback_body">Your bank may call you next. Answer, press 1 to confirm and enter your UPI PIN in the call.</string>
+    <string name="payment_outcome_title">Payment successful?</string>
+    <string name="payment_outcome_hint">Check your bank if you’re unsure.</string>
+    <string name="payment_answer_yes">Yes</string>
+    <string name="payment_answer_no">No</string>
+    <string name="payment_answer_later">Not sure</string>
+    <string name="payment_save_error">Could not save. Please try again.</string>
+    <string name="payment_close_prompt">Close payment question</string>
+    <string name="qr_payment_outcome_title">Payment complete?</string>
+    <string name="qr_payment_outcome_hint">Confirm here once you finish in the bank menu.</string>
+    <string name="qr_payment_guide_status">Complete the payment in your bank’s menu.</string>
+    <string name="payment_callback_later">Not now</string>
+
+    <string name="home_tagline">Payments without internet</string>
+    <string name="home_settings">Settings</string>
+    <string name="home_connected_bank">Connected bank</string>
+    <string name="home_scan">Scan QR</string>
+    <string name="home_send">Send money</string>
+    <string name="home_scan_to_pay">Scan to pay</string>
+    <string name="home_scan_label">Scan QR code</string>
+    <string name="home_pay_contact">Pay contact</string>
+    <string name="home_or">OR</string>
+    <string name="home_recent">Recent payments</string>
+    <string name="home_latest">Your latest transactions</string>
+    <string name="home_view_all">View all</string>
+    <string name="home_empty">No payments yet</string>
+    <string name="home_retry">Retry</string>
+    <string name="home_ready">Ready</string>
+    <string name="home_setup_required">Payment setup required</string>
+    <string name="home_opening">Opening scanner</string>
+    <string name="home_confirmed">Confirmed by you</string>
+    <string name="home_not_confirmed">Not confirmed by you</string>
+    <string name="home_pending">Awaiting your confirmation</string>
+    <string name="home_unverified">Unverified</string>
+    <string name="home_appearance">APPEARANCE</string>
+    <string name="home_design">Home design</string>
+    <string name="home_modern">Modern</string>
+    <string name="home_classic">Classic</string>
+    <string name="home_color">Color theme</string>
+    <string name="home_monochrome">Black &amp; White</string>
+    <string name="home_blue">OG Blue</string>
+    <string name="qr_close_scanner">Close scanner</string>
+    <string name="qr_invalid_title">Try another QR</string>
+
+<string name="sms_waiting_confirmation">Waiting for your bank’s confirmation message</string>
+<string name="sms_permission_title">Bank payment confirmations</string>
+<string name="sms_permission_explanation">Allow incoming SMS to detect your bank’s payment result during an active payment attempt. Flowpay never reads your inbox. Messages are processed on this device. Without this permission, automatic confirmation is unavailable.</string>
+<string name="sms_permission_allow">Continue</string>
+<string name="sms_permission_later">Not now</string>
 </resources>

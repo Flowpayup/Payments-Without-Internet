@@ -4,6 +4,7 @@
 package com.flowpay.app.features.qr_scanner.presentation
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipDescription
@@ -19,6 +20,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -48,12 +50,14 @@ import com.flowpay.app.features.qr_scanner.domain.QRCodeAnalyzer
 import com.flowpay.app.features.qr_scanner.domain.QRCodeParser
 import com.flowpay.app.features.qr_scanner.domain.messageFor
 import com.flowpay.app.helpers.SetupHelper
-import com.flowpay.app.helpers.TransactionDetector
 import com.flowpay.app.managers.PermissionManager
-import com.flowpay.app.payment.PaymentSessionManager
+import com.flowpay.app.ui.theme.FlowpayViewTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -66,21 +70,11 @@ class QRScannerActivity : ComponentActivity() {
 
         /** How long the invalid-QR banner stays up before fading out. */
         private const val SCAN_ERROR_VISIBLE_MS = 3500L
-
-        /**
-         * How long the waiting screen stays up before handing the user back
-         * to the main screen. Derived from the session's own verification
-         * deadline so the two can never drift: this used to be a hardcoded
-         * 150 s, a quarter of the deadline, which meant a user still working
-         * through the *99# menus (paste VPA, amount, UPI PIN) lost the screen
-         * — and, before the `finishedByWaitingScreenTimeout` guard, the
-         * payment with it.
-         */
-        private const val WAITING_SCREEN_TIMEOUT_MS =
-            PaymentSessionManager.DEFAULT_VERIFICATION_DEADLINE_MS
-
-        /** Grace between showing the timeout message and actually leaving. */
-        private const val WAITING_SCREEN_EXIT_DELAY_MS = 2000L
+        private const val FEEDBACK_FADE_MS = 180L
+        private const val STATUS_TEXT_SP = 16f
+        private const val ERROR_TITLE_SP = 15f
+        private const val ERROR_BODY_SP = 14f
+        private const val DISABLED_ALPHA = 0.5f
 
         /** Longest edge a gallery image is downsampled to before decoding. */
         private const val GALLERY_MAX_EDGE_PX = 2048
@@ -104,13 +98,18 @@ class QRScannerActivity : ComponentActivity() {
     private var scanLineAnimator: android.animation.ObjectAnimator? = null
     private lateinit var cameraExecutor: ExecutorService
     private var imageAnalyzer: ImageAnalysis? = null
+    private var activeCodeAnalyzer: QRCodeAnalyzer? = null
+    private var liveAnalysisGeneration = 0L
+    private var scannerResumed = false
+    private var galleryPending = false
+    private var galleryUri: Uri? = null
+    private var galleryDecodeJob: Job? = null
+    private var galleryResult: Result<String?>? = null
     private var camera: Camera? = null
     private var isFlashOn = false
     private lateinit var permissionManager: PermissionManager
     private var isUSSDProcessActive = false
     private var messageHandler: android.os.Handler? = null
-    private var smsTimeoutHandler: android.os.Handler? = null
-    private var smsTimeoutRunnable: Runnable? = null
 
     // Centralized handler for all delayed callbacks — cleaned up in onDestroy
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -127,13 +126,13 @@ class QRScannerActivity : ComponentActivity() {
     // Set when this screen closes itself on [WAITING_SCREEN_TIMEOUT_MS]
     // rather than because the user abandoned the payment. The two must not be
     // conflated: onDestroy cancels the session on `isFinishing`, and a cancel
-    // disarms the SMS window (PaymentWindowObserver), but the SMS window
+
     // deliberately outlives the verification deadline by a grace margin so a
     // slow bank confirmation is never dropped. When this timer was a hardcoded
     // 150 s — a quarter of the deadline — reaching that cancel path capped the
     // QR rail's real confirmation window at 150 s: a user still inside the
     // *99# menus (paste VPA, amount, UPI PIN) when it fired had the window
-    // closed under them, so the payment went through and the confirming SMS
+
     // arrived to a closed window — money moved, history said CANCELLED, and
     // nothing surfaced. The timer may dismiss the screen; it may not end the
     // payment.
@@ -141,7 +140,13 @@ class QRScannerActivity : ComponentActivity() {
     private var finishedByWaitingScreenTimeout = false
 
     // Whether this flow put a payee VPA on the clipboard (wiped in onDestroy).
-    private var didCopyVpa = false
+    private var copiedVpaToken: String? = null
+    private var copiedVpa: String? = null
+    private var qrTransactionId: String? = null
+    private var qrGuideVisible = false
+    private var qrTriggeredAt: Long? = null
+    private var qrAnswerSaving = false
+    private val revealQrAnswers = Runnable { showSmsWaitingState() }
 
     // Permission launcher for runtime permissions
     private val permissionLauncher = registerForActivityResult(
@@ -172,6 +177,7 @@ class QRScannerActivity : ComponentActivity() {
     ) { uri ->
         if (uri == null) {
             Log.d("QRScanner", "Gallery pick cancelled")
+            finishGallerySelection()
         } else {
             decodeQrFromGallery(uri)
         }
@@ -197,7 +203,7 @@ class QRScannerActivity : ComponentActivity() {
                 instructionsBox.layoutParams = it
             }
             (topBar.layoutParams as? ViewGroup.MarginLayoutParams)?.let {
-                it.topMargin = bars.top
+                it.topMargin = bars.top + resources.getDimensionPixelSize(R.dimen.qr_chrome_gap)
                 topBar.layoutParams = it
             }
             (bottomActionBar.layoutParams as? ViewGroup.MarginLayoutParams)?.let {
@@ -214,26 +220,19 @@ class QRScannerActivity : ComponentActivity() {
      */
     private fun isActivityAlive(): Boolean = !isFinishing && !isDestroyed
 
+    private fun isScannerVisible(): Boolean = isActivityAlive() && scannerResumed
+
+    private fun hasPaymentInProgress(): Boolean = isProcessingQRCode || qrGuideVisible
+
+    private fun canAcceptLiveQr(): Boolean = isScannerVisible() && !galleryPending && !hasPaymentInProgress()
+
     // Broadcast receiver for USSD overlay dismissal
     private val overlayDismissReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == "DISMISS_OVERLAY") {
-                Log.d("QRScanner", "USSD overlay dismissed - continuing to wait for SMS")
+                Log.d("QRScanner", "USSD guide dismissed - awaiting user response")
                 if (isUSSDProcessActive) {
-                    // Don't close immediately, wait for SMS
                     updateBlackScreenStatus(R.string.qr_status_ussd_completed)
-                }
-            }
-        }
-    }
-
-    // Broadcast receiver for SMS detection
-    private val smsReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == "com.flowpay.app.SMS_RECEIVED") {
-                Log.d("QRScanner", "SMS received - transaction successful!")
-                if (isUSSDProcessActive) {
-                    handleSMSReceived(intent)
                 }
             }
         }
@@ -244,6 +243,16 @@ class QRScannerActivity : ComponentActivity() {
             Log.d("QRScanner", "=== QR SCANNER ACTIVITY CREATED ===")
             super.onCreate(savedInstanceState)
             setContentView(R.layout.activity_qr_scanner)
+            lifecycleScope.launch {
+                FlowpayApplication.from(this@QRScannerActivity)?.paymentSessionManager?.paymentState?.collect { state ->
+                    if (com.flowpay.app.payment.shouldCloseQrWaitingScreen(qrTransactionId, state)
+                    ) {
+                        finishedByWaitingScreenTimeout = true
+                        finish()
+                    }
+                }
+            }
+            FlowpayViewTheme.observe(findViewById(android.R.id.content), FlowpayViewTheme::scanner)
 
             SetupHelper.getScanToPayBlockedMessage(this)?.let { msg ->
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
@@ -287,8 +296,18 @@ class QRScannerActivity : ComponentActivity() {
             }
 
             btnTerminate.setOnClickListener {
-                Log.d("QRScanner", "Terminate button clicked")
-                terminateUSSDProcess()
+                if (qrAnswerSaving) return@setOnClickListener
+                qrAnswerSaving = true
+                mainHandler.removeCallbacksAndMessages(null)
+                lifecycleScope.launch {
+                    qrTransactionId?.let { transactionId ->
+                        FlowpayApplication.from(this@QRScannerActivity)?.paymentSessionManager
+                            ?.onUserCancelled()
+                    }
+                    finishedByWaitingScreenTimeout = true
+                    finish()
+                    overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+                }
             }
 
             btnFlash.setOnClickListener {
@@ -304,24 +323,35 @@ class QRScannerActivity : ComponentActivity() {
                         R.drawable.bottom_action_button_bg
                     }
                 )
+                btnFlash.isSelected = isFlashOn
+                FlowpayViewTheme.scanner(findViewById(android.R.id.content))
             }
 
             btnGallery.setOnClickListener {
-                Log.d("QRScanner", "Gallery picker opened")
-                galleryPickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
+                openGalleryPicker()
             }
 
             // Register broadcast receivers
             val overlayFilter = IntentFilter("DISMISS_OVERLAY")
             LocalBroadcastManager.getInstance(this).registerReceiver(overlayDismissReceiver, overlayFilter)
 
-            val smsFilter = IntentFilter("com.flowpay.app.SMS_RECEIVED")
-            LocalBroadcastManager.getInstance(this).registerReceiver(smsReceiver, smsFilter)
-
             Log.d("QRScanner", "Starting permission check...")
-            checkPermissionsAndStartCamera()
+            qrTransactionId = savedInstanceState?.getString("qrTransactionId")
+            copiedVpaToken = savedInstanceState?.getString("copiedVpaToken")
+            copiedVpa = savedInstanceState?.getString("copiedVpa")
+            if (savedInstanceState?.getBoolean("qrGuideVisible") == true) {
+                hasDialedUSSD = savedInstanceState.getBoolean("hasDialedUSSD")
+                qrTriggeredAt = savedInstanceState.getLong("qrTriggeredAt", -1L).takeIf { it >= 0L }
+                isProcessingQRCode = true
+                isUSSDProcessActive = qrTriggeredAt != null
+                showBlackScreenWithStatus(getString(R.string.qr_payment_guide_status))
+                showSmsWaitingState()
+            } else {
+                galleryPending = savedInstanceState?.getBoolean("galleryPending") == true
+                galleryUri = savedInstanceState?.getString("galleryUri")?.let(Uri::parse)
+                if (galleryPending) setGalleryControlsEnabled(false)
+                checkPermissionsAndStartCamera()
+            }
         } catch (e: Exception) {
             Log.e("QRScanner", "Error in onCreate", e)
             Toast.makeText(this, R.string.error_qr_scanner_init, Toast.LENGTH_LONG).show()
@@ -337,10 +367,12 @@ class QRScannerActivity : ComponentActivity() {
         Log.d("QRScanner", "Checking CAMERA permission before starting camera")
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
-            != PackageManager.PERMISSION_GRANTED
+            != PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECEIVE_SMS) !=
+            PackageManager.PERMISSION_GRANTED
         ) {
             Log.d("QRScanner", "Camera permission not granted, requesting...")
-            permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+            permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECEIVE_SMS))
         } else {
             Log.d("QRScanner", "Camera permission already granted, starting camera")
             startCamera()
@@ -351,7 +383,8 @@ class QRScannerActivity : ComponentActivity() {
      * Handle CAMERA permission request results
      */
     private fun handlePermissionResult(permissions: Map<String, Boolean>) {
-        val cameraGranted = permissions[Manifest.permission.CAMERA] == true
+        val cameraGranted = permissions[Manifest.permission.CAMERA] == true &&
+            permissions[Manifest.permission.RECEIVE_SMS] == true
 
         if (cameraGranted) {
             Log.d("QRScanner", "Camera permission granted, starting camera")
@@ -390,14 +423,6 @@ class QRScannerActivity : ComponentActivity() {
                     imageAnalyzer = ImageAnalysis.Builder()
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
-                        .also {
-                            it.setAnalyzer(
-                                cameraExecutor,
-                                QRCodeAnalyzer { qrCode ->
-                                    processQRCode(qrCode)
-                                }
-                            )
-                        }
                     Log.d("QRScanner", "Image analyzer configured")
 
                     // Select back camera
@@ -417,7 +442,7 @@ class QRScannerActivity : ComponentActivity() {
                             this, cameraSelector, preview, analyzer
                         )
                         Log.d("QRScanner", "Camera use cases bound successfully")
-                        runOnUiThread { startScanLineAnimation() }
+                        resumeLiveScanning()
                     } catch (exc: Exception) {
                         Log.e("QRScanner", "Use case binding failed", exc)
                         runOnUiThread {
@@ -444,9 +469,14 @@ class QRScannerActivity : ComponentActivity() {
     }
 
     private fun processQRCode(qrCode: String) {
+        // Camera callbacks and picker results share this main-thread handoff.
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { processQRCode(qrCode) }
+            return
+        }
         try {
             // Already processing a QR — a second decode must not dial again.
-            if (isProcessingQRCode) {
+            if (!canAcceptLiveQr()) {
                 Log.d("QRScanner", "Already processing QR code, ignoring duplicate detection")
                 return
             }
@@ -454,10 +484,9 @@ class QRScannerActivity : ComponentActivity() {
             // Set processing flag
             isProcessingQRCode = true
 
-            // Stop scanning
-            imageAnalyzer?.clearAnalyzer()
-
-            Log.d("QRScanner", "QR Code detected: ${qrCode.take(100)}...")
+            // The analyzer pauses itself after detection. Keep it attached until
+            // parsing succeeds so an unsuitable QR can re-arm the same decoder.
+            Log.d("QRScanner", "QR Code detected")
 
             // Show loading
             runOnUiThread {
@@ -500,6 +529,7 @@ class QRScannerActivity : ComponentActivity() {
 
     private fun proceedWithPayment(upiData: UPIData) {
         try {
+            stopLiveAnalysis()
             Log.d("QRScanner", "=== STARTING SIMPLE QR PAYMENT PROCESS ===")
 
             // Validate VPA
@@ -542,38 +572,26 @@ class QRScannerActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Starts the payment session (PENDING row + verification deadline, same
-     * lifecycle as the manual flow) and opens the SMS operation window for
-     * it. Returns false — after showing the user why — when the payment must
-     * not proceed. The QR flow used to bypass the session manager entirely,
-     * so an unconfirmed QR payment left no trace at all.
-     */
     private fun beginQrPaymentSession(upiData: UPIData): Boolean {
         val sessionManager = FlowpayApplication.from(this)?.paymentSessionManager
         val sessionTxnId = sessionManager?.begin(
             phoneNumber = "",
             amount = upiData.amount ?: "",
             upiId = upiData.vpa,
-            source = TransactionSource.QR
+            source = TransactionSource.QR,
+            recipientName = upiData.payeeName?.takeIf { it.isNotBlank() }
+                ?: Regex("[0-9]+").findAll(upiData.vpa.substringBefore('@')).maxByOrNull { it.value.length }?.value
+                ?: upiData.vpa
         )
-        // No "already in progress" refusal: begin() supersedes any session
-        // still in flight, so a scan is never blocked by a previous payment
-        // the bank never confirmed.
-        return try {
-            TransactionDetector.getInstance(this).startOperation(
+        if (sessionTxnId != null) {
+            com.flowpay.app.helpers.TransactionDetector.getInstance(this).startOperation(
                 operationType = "QR_SCAN",
                 expectedAmount = upiData.amount,
                 sessionTxnId = sessionTxnId
             )
-            Log.d("QRScanner", "SMS monitoring started for QR payment")
-            true
-        } catch (e: IllegalStateException) {
-            Log.e("QRScanner", "Failed to start SMS monitoring: ${e.message}")
-            sessionManager?.onDialFailed("Could not start SMS monitoring")
-            showError(getString(R.string.error_payment_init_failed))
-            false
         }
+        qrTransactionId = sessionTxnId
+        return sessionTxnId != null
     }
 
     /**
@@ -585,13 +603,16 @@ class QRScannerActivity : ComponentActivity() {
         try {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             val clip = ClipData.newPlainText("VPA", vpa)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                clip.description.extras = PersistableBundle().apply {
+            val token = java.util.UUID.randomUUID().toString()
+            clip.description.extras = PersistableBundle().apply {
+                putString("com.flowpay.app.CLIP_OWNER", token)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
                 }
             }
             clipboard.setPrimaryClip(clip)
-            didCopyVpa = true
+            copiedVpaToken = token
+            copiedVpa = vpa
             Log.d("QRScanner", "VPA copied to clipboard successfully")
             // No status update here: the system already shows its own
             // "copied" confirmation on Android 13+, and step 1 of the
@@ -616,16 +637,24 @@ class QRScannerActivity : ComponentActivity() {
      * clipboard instead of parking an empty string on it.
      */
     private fun clearVpaClipboard() {
-        if (!didCopyVpa) return
+        val token = copiedVpaToken ?: return
         try {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.clearPrimaryClip()
-            didCopyVpa = false
-            Log.d("QRScanner", "VPA cleared from clipboard")
+            val current = clipboard.primaryClip
+            // A later copy belongs to the user, even if its text happens to match our VPA.
+            if (current?.description?.extras?.getString("com.flowpay.app.CLIP_OWNER") == token &&
+                current.itemCount == 1 && current.getItemAt(0).text?.toString() == copiedVpa
+            ) {
+                clipboard.clearPrimaryClip()
+                Log.d("QRScanner", "Flowpay VPA cleared from clipboard")
+            }
         } catch (e: SecurityException) {
             Log.e("QRScanner", "Error clearing clipboard: ${e.message}")
         } catch (e: IllegalStateException) {
             Log.e("QRScanner", "Error clearing clipboard: ${e.message}")
+        } finally {
+            copiedVpaToken = null
+            copiedVpa = null
         }
     }
 
@@ -660,7 +689,7 @@ class QRScannerActivity : ComponentActivity() {
             startUSSDProcessMessages()
         } catch (e: Exception) {
             Log.e("QRScanner", "Failed to dial USSD: ${e.message}", e)
-            // Nothing was dialled, so end the session too — otherwise the SMS
+
             // window keeps listening for a payment that never happened and
             // could adopt an unrelated confirmation.
             FlowpayApplication.from(this)?.paymentSessionManager
@@ -675,141 +704,15 @@ class QRScannerActivity : ComponentActivity() {
     private fun startUSSDProcessMessages() {
         Log.d("QRScanner", "Entering USSD wait phase")
         isUSSDProcessActive = true
+        if (qrTriggeredAt == null) qrTriggeredAt = SystemClock.elapsedRealtime()
+        showSmsWaitingState()
 
         // Honest, static status. Flowpay cannot see the USSD menu or the bank's
         // progress, so it does not fake step-by-step progress — it states what
         // the user should do and what it is genuinely waiting for.
-        updateBlackScreenStatus(R.string.qr_status_complete_in_dialer)
+        updateBlackScreenStatus(R.string.qr_payment_guide_status)
 
-        // Wait for the confirmation SMS, giving up after the timeout below.
-        startSMSTimeout()
-    }
-
-    /**
-     * Hand the user back to the main screen if no confirmation has arrived by
-     * the time the payment session's own verification deadline is up. This is
-     * a UI convenience only — see [WAITING_SCREEN_TIMEOUT_MS] and
-     * [finishedByWaitingScreenTimeout]; it must never end the payment.
-     */
-    private fun startSMSTimeout() {
-        Log.d("QRScanner", "Starting waiting-screen timer (${WAITING_SCREEN_TIMEOUT_MS}ms)")
-
-        smsTimeoutHandler = Handler(Looper.getMainLooper())
-        smsTimeoutRunnable = Runnable {
-            if (!isActivityAlive()) return@Runnable
-            Log.d("QRScanner", "Waiting-screen timeout reached - returning to main screen")
-            if (isUSSDProcessActive) {
-                updateBlackScreenStatus(R.string.qr_waiting_timeout)
-                mainHandler.postDelayed({
-                    if (!isActivityAlive()) return@postDelayed
-                    // Dismiss the waiting screen WITHOUT cancelling the
-                    // payment — the session and its SMS window keep running
-                    // to their own deadline. See the field's KDoc.
-                    finishedByWaitingScreenTimeout = true
-                    setResult(RESULT_CANCELLED)
-                    finish()
-                }, WAITING_SCREEN_EXIT_DELAY_MS)
-            }
-        }
-
-        smsTimeoutHandler?.postDelayed(smsTimeoutRunnable!!, WAITING_SCREEN_TIMEOUT_MS)
-    }
-
-    /**
-     * Handle SMS received
-     */
-    private fun handleSMSReceived(intent: Intent) {
-        Log.d("QRScanner", "SMS received - finishing QRScannerActivity immediately")
-
-        // Cancel all timeouts and handlers
-        smsTimeoutRunnable?.let {
-            smsTimeoutHandler?.removeCallbacks(it)
-        }
-        messageHandler?.removeCallbacksAndMessages(null)
-
-        // Dismiss USSD overlay
-
-        // Hide any black screen or status messages
-        runOnUiThread {
-            if (!isActivityAlive()) return@runOnUiThread
-            try {
-                // Hide status text, instructions box and terminate button
-                tvStatus.visibility = View.GONE
-                instructionsBox.visibility = View.GONE
-                btnTerminate.visibility = View.GONE
-                topBar.visibility = View.VISIBLE // Show top bar again
-
-                // Reset instruction states for next time
-                instructionsHeaderInitial.visibility = View.VISIBLE
-                instructionsHeaderInitial.alpha = 1f
-                instructionsExpanded.visibility = View.GONE
-                instructionsExpanded.alpha = 1f
-
-                // Reset background to normal
-                findViewById<View>(
-                    android.R.id.content
-                ).setBackgroundColor(ContextCompat.getColor(this, R.color.background_secondary))
-            } catch (e: Exception) {
-                Log.e("QRScanner", "Error hiding black screen: ${e.message}")
-            }
-        }
-
-        // Finish this activity immediately - SimpleSMSReceiver will handle showing success screen
-        Log.d("QRScanner", "Finishing QRScannerActivity - SimpleSMSReceiver will show success screen")
-        setResult(RESULT_SUCCESS)
-        finish()
-    }
-
-    /**
-     * Terminate USSD process and return to main screen
-     */
-    private fun terminateUSSDProcess() {
-        try {
-            Log.d("QRScanner", "Terminating USSD process...")
-
-            // Stop USSD process
-            isUSSDProcessActive = false
-
-            // Cancel all timeouts and handlers
-            messageHandler?.removeCallbacksAndMessages(null)
-            smsTimeoutRunnable?.let {
-                smsTimeoutHandler?.removeCallbacks(it)
-            }
-
-            // Hide USSD overlay
-
-            // Stop SMS monitoring
-            try {
-                TransactionDetector.getInstance(this).stopOperation()
-                Log.d("QRScanner", "SMS monitoring stopped")
-            } catch (e: Exception) {
-                Log.e("QRScanner", "Failed to stop SMS monitoring: ${e.message}")
-            }
-
-            // The user explicitly aborted: mark the session row CANCELLED so
-            // it doesn't linger PENDING waiting for a payment nobody made.
-            FlowpayApplication.from(this)?.paymentSessionManager?.onUserCancelled()
-
-            // Show termination message briefly
-            runOnUiThread {
-                if (!isActivityAlive()) return@runOnUiThread
-                updateBlackScreenStatus(R.string.qr_status_terminated)
-                btnTerminate.visibility = View.GONE
-            }
-
-            // Return to main screen after brief delay
-            mainHandler.postDelayed({
-                if (!isActivityAlive()) return@postDelayed
-                Log.d("QRScanner", "Returning to main screen after termination")
-                setResult(RESULT_CANCELLED)
-                finish()
-            }, 1500)
-        } catch (e: Exception) {
-            Log.e("QRScanner", "Error terminating USSD process: ${e.message}", e)
-            // Fallback: just close the activity
-            setResult(RESULT_ERROR)
-            finish()
-        }
+        // The bank-message pipeline owns the result; call state never implies success.
     }
 
     /**
@@ -820,6 +723,7 @@ class QRScannerActivity : ComponentActivity() {
             if (!isActivityAlive()) return@runOnUiThread
             Log.d("QRScanner", "Showing black screen with status: $message")
 
+            qrGuideVisible = true
             // Hide camera and scanner elements
             viewFinder.visibility = View.GONE
             scannerOverlay.visibility = View.GONE
@@ -843,7 +747,7 @@ class QRScannerActivity : ComponentActivity() {
             tvStatus.text = message
             tvStatus.visibility = View.VISIBLE
             tvStatus.setTextColor(ContextCompat.getColor(this, android.R.color.white))
-            tvStatus.textSize = 18f
+            tvStatus.textSize = STATUS_TEXT_SP
 
             // Show terminate button
             btnTerminate.visibility = View.VISIBLE
@@ -911,18 +815,66 @@ class QRScannerActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Decodes a QR out of an image the user picked from their gallery, then
-     * hands it to the very same [processQRCode] the live camera uses — so a
-     * gallery scan and a camera scan are indistinguishable downstream.
-     *
-     * Useful when the payee sent a QR as a photo, or the code is on a screen
-     * the camera can't focus on.
-     */
+    /** Reserve the input before launching the picker, including during its transition. */
+    private fun openGalleryPicker() {
+        if (!isScannerVisible() || galleryPending || hasPaymentInProgress()) return
+        galleryPending = true
+        stopLiveAnalysis()
+        setGalleryControlsEnabled(false)
+        try {
+            galleryPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        } catch (error: ActivityNotFoundException) {
+            galleryPickerFailed(error)
+        } catch (error: SecurityException) {
+            galleryPickerFailed(error)
+        } catch (error: IllegalStateException) {
+            galleryPickerFailed(error)
+        } catch (error: IllegalArgumentException) {
+            galleryPickerFailed(error)
+        }
+    }
+
+    private fun galleryPickerFailed(error: Exception) {
+        Log.w("QRScanner", "Photo picker could not open", error)
+        finishGallerySelection()
+        showInvalidQrCode(getString(R.string.qr_gallery_unreadable))
+    }
+
+    private fun setGalleryControlsEnabled(enabled: Boolean) {
+        for (control in listOf(btnGallery, btnFlash)) {
+            control.isEnabled = enabled
+            control.alpha = if (enabled) 1f else DISABLED_ALPHA
+        }
+    }
+
+    private fun finishGallerySelection() {
+        galleryPending = false
+        galleryUri = null
+        galleryResult = null
+        setGalleryControlsEnabled(true)
+        progressBar.visibility = View.GONE
+        tvStatus.visibility = View.GONE
+        scannerOverlay.visibility = View.VISIBLE
+        resumeLiveScanning()
+    }
+
     private fun decodeQrFromGallery(uri: Uri) {
-        lifecycleScope.launch {
-            val decoded = withContext(Dispatchers.IO) {
-                runCatching {
+        if (!isActivityAlive() || hasPaymentInProgress() || galleryDecodeJob != null) return
+        galleryPending = true
+        galleryUri = uri
+        stopLiveAnalysis()
+        setGalleryControlsEnabled(false)
+        tvScanError.visibility = View.GONE
+        scannerOverlay.visibility = View.GONE
+        progressBar.visibility = View.VISIBLE
+        tvStatus.setText(R.string.qr_gallery_reading)
+        tvStatus.setTextColor(ContextCompat.getColor(this, android.R.color.white))
+        tvStatus.visibility = View.VISIBLE
+        galleryDecodeJob = lifecycleScope.launch {
+            val decoded = try {
+                val value = withContext(Dispatchers.IO) {
                     val source = ImageDecoder.createSource(contentResolver, uri)
                     val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                         // getPixels() throws on a HARDWARE bitmap, which is
@@ -937,22 +889,79 @@ class QRScannerActivity : ComponentActivity() {
                             decoder.setTargetSampleSize(longest / GALLERY_MAX_EDGE_PX + 1)
                         }
                     }
-                    QRCodeAnalyzer.decodeBitmap(bitmap).also { bitmap.recycle() }
-                }.onFailure { Log.w("QRScanner", "Gallery image could not be read: ${it.message}") }
+                    try {
+                        QRCodeAnalyzer.decodeBitmap(bitmap)
+                    } finally {
+                        bitmap.recycle()
+                    }
+                }
+                Result.success(value)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: IOException) {
+                galleryReadFailed(error)
+            } catch (error: SecurityException) {
+                galleryReadFailed(error)
+            } catch (error: IllegalArgumentException) {
+                galleryReadFailed(error)
+            } catch (error: IllegalStateException) {
+                galleryReadFailed(error)
             }
-
             if (!isActivityAlive()) return@launch
-            when {
-                decoded.isFailure -> showInvalidQrCode(getString(R.string.qr_gallery_unreadable))
-                decoded.getOrNull() == null -> showInvalidQrCode(getString(R.string.qr_gallery_no_code))
-                else -> {
-                    // A gallery pick is an explicit user action: let it through
-                    // even if a previous scan left the guard set.
-                    isProcessingQRCode = false
-                    processQRCode(decoded.getOrNull()!!)
+            galleryDecodeJob = null
+            galleryResult = decoded
+            consumeGalleryResult()
+        }
+    }
+
+    private fun galleryReadFailed(error: Exception): Result<String?> {
+        Log.w("QRScanner", "Gallery image could not be read", error)
+        return Result.failure(error)
+    }
+
+    private fun consumeGalleryResult() {
+        if (!scannerResumed || !isActivityAlive()) return
+        val decoded = galleryResult ?: return
+        // Do not briefly reattach the live analyzer between gallery decode and
+        // processing: the explicitly chosen image owns this handoff.
+        galleryResult = null
+        galleryUri = null
+        galleryPending = false
+        setGalleryControlsEnabled(true)
+        when {
+            decoded.isFailure -> showInvalidQrCode(getString(R.string.qr_gallery_unreadable))
+            decoded.getOrNull() == null -> showInvalidQrCode(getString(R.string.qr_gallery_no_code))
+            else -> processQRCode(requireNotNull(decoded.getOrNull()))
+        }
+    }
+
+    /** Invalid codes reuse the analyzer, preserving its duplicate cooldown. */
+    private fun resumeLiveScanning() {
+        val cameraExecutorReady = ::cameraExecutor.isInitialized && !cameraExecutor.isShutdown
+        if (!canAcceptLiveQr() || !cameraExecutorReady) return
+        val analysis = imageAnalyzer ?: return
+        if (activeCodeAnalyzer == null) {
+            val generation = ++liveAnalysisGeneration
+            val decoder = QRCodeAnalyzer { code ->
+                mainHandler.post {
+                    // A frame may finish after a picker opens or the screen
+                    // pauses. Never let that stale frame start a payment.
+                    if (generation == liveAnalysisGeneration && scannerResumed && !galleryPending) {
+                        processQRCode(code)
+                    }
                 }
             }
+            activeCodeAnalyzer = decoder
+            analysis.setAnalyzer(cameraExecutor, decoder)
         }
+        startScanLineAnimation()
+    }
+
+    private fun stopLiveAnalysis() {
+        liveAnalysisGeneration++
+        imageAnalyzer?.clearAnalyzer()
+        activeCodeAnalyzer = null
+        scanLineAnimator?.cancel()
     }
 
     /**
@@ -967,12 +976,32 @@ class QRScannerActivity : ComponentActivity() {
     private fun showInvalidQrCode(reason: String) {
         runOnUiThread {
             if (!isActivityAlive()) return@runOnUiThread
-            tvScanError.text = getString(R.string.qr_invalid_banner, reason)
+            val title = getString(R.string.qr_invalid_title)
+            val message = "$title\n$reason"
+            if (tvScanError.text.toString() != message) {
+                tvScanError.text = android.text.SpannableString(message).apply {
+                    setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, title.length, 0)
+                    setSpan(android.text.style.RelativeSizeSpan(ERROR_TITLE_SP / ERROR_BODY_SP), 0, title.length, 0)
+                }
+            }
+            val wasVisible = tvScanError.visibility == View.VISIBLE
+            viewFinder.visibility = View.VISIBLE
+            scannerOverlay.visibility = View.VISIBLE
+            bottomActionBar.visibility = View.VISIBLE
+            topBar.visibility = View.VISIBLE
+            progressBar.visibility = View.GONE
+            tvStatus.visibility = View.GONE
             tvScanError.visibility = View.VISIBLE
+            if (!wasVisible) {
+                tvScanError.alpha = 0f
+                tvScanError.animate().alpha(1f).setDuration(FEEDBACK_FADE_MS).start()
+            }
 
             // Re-arm immediately: the next frame holding a good QR should be
             // accepted even while the banner is still on screen.
             isProcessingQRCode = false
+            activeCodeAnalyzer?.resetProcessing()
+            resumeLiveScanning()
 
             mainHandler.removeCallbacks(hideScanErrorRunnable)
             mainHandler.postDelayed(hideScanErrorRunnable, SCAN_ERROR_VISIBLE_MS)
@@ -1003,6 +1032,10 @@ class QRScannerActivity : ComponentActivity() {
                 try {
                     Log.d("QRScanner", "Resuming QR scanning after error")
                     // Reset to camera view
+                    qrGuideVisible = false
+                    qrTriggeredAt = null
+                    mainHandler.removeCallbacks(revealQrAnswers)
+                    findViewById<View>(R.id.qrOutcomePanel).visibility = View.GONE
                     viewFinder.visibility = View.VISIBLE
                     scannerOverlay.visibility = View.VISIBLE
                     bottomActionBar.visibility = View.VISIBLE
@@ -1030,15 +1063,8 @@ class QRScannerActivity : ComponentActivity() {
                     // Resuming after an error: clear both the processing and dialed flags.
                     isProcessingQRCode = false
                     hasDialedUSSD = false
-                    if (::cameraExecutor.isInitialized && !cameraExecutor.isShutdown) {
-                        imageAnalyzer?.clearAnalyzer()
-                        imageAnalyzer?.setAnalyzer(
-                            cameraExecutor,
-                            QRCodeAnalyzer { qrCode ->
-                                processQRCode(qrCode)
-                            }
-                        )
-                    }
+                    stopLiveAnalysis()
+                    resumeLiveScanning()
                 } catch (e: Exception) {
                     Log.e("QRScanner", "Failed to resume scanning", e)
                     Toast.makeText(this, R.string.error_qr_resume_failed, Toast.LENGTH_LONG).show()
@@ -1048,7 +1074,7 @@ class QRScannerActivity : ComponentActivity() {
     }
 
     private fun startScanLineAnimation() {
-        if (!::scanLine.isInitialized) return
+        if (!::scanLine.isInitialized || scanLine.visibility != View.VISIBLE || !scannerResumed) return
         scanLineAnimator?.cancel()
         val density = resources.displayMetrics.density
         // Scanner frame is 260dp; margins 12dp each side; line is 2dp — travel ~234dp
@@ -1065,6 +1091,7 @@ class QRScannerActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        scannerResumed = false
         super.onPause()
         Log.d("QRScanner", "Activity paused - stopping camera and terminating USSD overlay")
 
@@ -1080,7 +1107,7 @@ class QRScannerActivity : ComponentActivity() {
         // Terminate USSD overlay when activity is paused
 
         try {
-            imageAnalyzer?.clearAnalyzer()
+            stopLiveAnalysis()
             // Do NOT reset isProcessingQRCode here: when user goes to dialer we pause;
             // if we reset the flag, onResume would re-attach the analyzer and dial again in a loop.
             // Flag is reset only in onDestroy or in showError() when resuming scanning.
@@ -1107,6 +1134,9 @@ class QRScannerActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        scannerResumed = true
+        FlowpayViewTheme.scanner(findViewById(android.R.id.content))
+        if (qrGuideVisible) showSmsWaitingState()
         Log.d("QRScanner", "Activity resumed - restarting camera")
         try {
             // Guard against shutdown executor
@@ -1114,23 +1144,40 @@ class QRScannerActivity : ComponentActivity() {
                 Log.w("QRScanner", "Camera executor not available, skipping analyzer reattach")
                 return
             }
-            if (imageAnalyzer != null && !isProcessingQRCode) {
-                // Clear the previous analyzer first; leaving it attached stacks analyzers.
-                imageAnalyzer?.clearAnalyzer()
-                imageAnalyzer?.setAnalyzer(
-                    cameraExecutor,
-                    QRCodeAnalyzer { qrCode ->
-                        processQRCode(qrCode)
-                    }
-                )
+            if (galleryPending && galleryResult != null) {
+                consumeGalleryResult()
+            } else if (galleryPending && galleryDecodeJob == null) {
+                galleryUri?.let(::decodeQrFromGallery)
             }
+            resumeLiveScanning()
         } catch (e: Exception) {
             Log.e("QRScanner", "Error restarting camera on resume: ${e.message}", e)
         }
     }
 
+    private fun showSmsWaitingState() {
+        findViewById<View>(R.id.qrOutcomePanel).visibility = View.GONE
+        updateBlackScreenStatus(R.string.sms_waiting_confirmation)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("galleryPending", galleryPending)
+        outState.putString("galleryUri", galleryUri?.toString())
+        outState.putString("qrTransactionId", qrTransactionId)
+        outState.putBoolean("qrGuideVisible", qrGuideVisible)
+        outState.putBoolean("hasDialedUSSD", hasDialedUSSD)
+        qrTriggeredAt?.let { outState.putLong("qrTriggeredAt", it) }
+        outState.putString("copiedVpaToken", copiedVpaToken)
+        outState.putString("copiedVpa", copiedVpa)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onDestroy() {
         try {
+            scannerResumed = false
+            galleryDecodeJob?.cancel()
+            galleryDecodeJob = null
+            stopLiveAnalysis()
             Log.d("QRScanner", "Destroying QR scanner activity...")
 
             // Cancel ALL pending callbacks from centralized handler
@@ -1150,16 +1197,13 @@ class QRScannerActivity : ComponentActivity() {
             // Stop USSD process
             isUSSDProcessActive = false
             messageHandler?.removeCallbacksAndMessages(null)
-            smsTimeoutRunnable?.let {
-                smsTimeoutHandler?.removeCallbacks(it)
-            }
 
             // Reset processing flags.
             isProcessingQRCode = false
             hasDialedUSSD = false
 
             // Leaving this screen with a payment still in flight (system back,
-            // recents swipe) abandons it — end the session so the SMS window
+
             // closes with it and the next scan isn't refused as "already in
             // progress". A no-op once the session reached a terminal state,
             // and `isFinishing` keeps a config change from cancelling a live
@@ -1168,11 +1212,13 @@ class QRScannerActivity : ComponentActivity() {
             // timer giving the screen back on its own timeout while the
             // payment is still legitimately in flight.
             if (isFinishing && !finishedByWaitingScreenTimeout) {
-                FlowpayApplication.from(this)?.paymentSessionManager?.onUserCancelled()
+                FlowpayApplication.from(this)?.paymentSessionManager
+                    ?.takeIf { it.paymentState.value.getTransactionIdValue() == qrTransactionId }
+                    ?.onUserCancelled()
             }
 
-            // Wipe the payee VPA from the clipboard now the flow is over.
-            clearVpaClipboard()
+            // A configuration change must preserve the VPA until this flow actually ends.
+            if (isFinishing) clearVpaClipboard()
 
             // Cancel scan line animation
             scanLineAnimator?.cancel()
@@ -1181,7 +1227,6 @@ class QRScannerActivity : ComponentActivity() {
             // Unregister broadcast receivers
             try {
                 LocalBroadcastManager.getInstance(this).unregisterReceiver(overlayDismissReceiver)
-                LocalBroadcastManager.getInstance(this).unregisterReceiver(smsReceiver)
             } catch (e: Exception) {
                 Log.e("QRScanner", "Error unregistering receivers: ${e.message}")
             }
