@@ -65,7 +65,7 @@ object SmsTransactionParser {
      * most common Indian debit template.
      */
     private const val NAME_TERMINATOR =
-        "(?:\\s+(?:via|@|on|dated|for|from|to|UPI|Ref)\\b|\\s+(?:$NAME_STOP_WORDS)\\b|\\.|,|;|$)"
+        "(?:\\s+(?:via|@|on|dated|for|from|to|UPI|Refno|Ref)\\b|\\s+(?:$NAME_STOP_WORDS)\\b|\\.|,|;|$)"
 
     // Name extraction patterns - CASE-INSENSITIVE
     private val RECIPIENT_PATTERNS = listOf(
@@ -214,7 +214,9 @@ object SmsTransactionParser {
     private val AMOUNT_PATTERNS = listOf(
         "(?:Rs\\.?|INR|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)",
         "amount\\s*(?:of)?\\s*(?:Rs\\.?|INR|₹)?\\s*([0-9,]+(?:\\.[0-9]{1,2})?)",
-        "([0-9,]+(?:\\.[0-9]{1,2})?)\\s*(?:Rs\\.?|INR|₹)"
+        "([0-9,]+(?:\\.[0-9]{1,2})?)\\s*(?:Rs\\.?|INR|₹)",
+        // SBI drops the currency marker entirely: "debited by 150.0".
+        "(?:debited|credited)\\s+(?:by|for|with)\\s+(?:Rs\\.?|INR|₹)?\\s*([0-9,]+(?:\\.[0-9]{1,2})?)"
     )
 
     /**
@@ -466,7 +468,7 @@ object SmsTransactionParser {
             // to_1785952502285" instead of the bank's reference (seen on a
             // real device, 2026-08-05). The reference is the one field a user
             // needs to match this payment against their bank statement.
-            "\\b(?:ref|txn|transaction|id)\\b\\s*(?:no|number|id)?\\s*[:.#]?\\s*([A-Z0-9]+)",
+            "\\b(?:refno|ref|txn|transaction|id)\\b\\s*(?:no\\.?|number|id)?\\s*[:.#]?\\s*([A-Z0-9]+)",
             "([A-Z0-9]{10,})" // Generic pattern for long alphanumeric
         )
 

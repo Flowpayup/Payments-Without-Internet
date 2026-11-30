@@ -7,6 +7,7 @@ import com.flowpay.app.data.TransactionStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -49,6 +50,14 @@ class SmsTransactionParserTest {
             "BP-SBIINB",
             "Rs 12,000 debited from your SBI A/c **7788 via UPI to 9876543210 on 20/05/26. Ref: 334455667788",
             "12000"
+        ),
+        // SBI's most common UPI debit template carries no currency marker
+        // ("debited by 150.0") and spells the reference "Refno".
+        BankCase(
+            "State Bank of India",
+            "VM-SBIUPI",
+            "Dear UPI user A/C X1234 debited by 150.0 on date 05Mar24 trf to SWIGGY Refno 406512345678. If not u? call 1800111109. -SBI",
+            "150.0"
         ),
         BankCase(
             "Axis Bank",
@@ -613,5 +622,38 @@ class SmsTransactionParserTest {
         assertNotNull(parsed)
         assertEquals("DEBIT", parsed!!.transactionType)
         assertEquals("Kirana Store", parsed.recipientName)
+    }
+
+    /**
+     * The SBI template above: no Rs/INR marker anywhere, the amount hangs
+     * off the debit verb, and the reference reads "Refno". All three used
+     * to be missed, so the payment silently timed out with no record.
+     */
+    @Test
+    fun `sbi template without currency marker resolves amount payee and reference`() {
+        val parsed = SmsTransactionParser.parse(
+            "VM-SBIUPI",
+            "Dear UPI user A/C X1234 debited by 150.0 on date 05Mar24 trf to SWIGGY Refno 406512345678. If not u? call 1800111109. -SBI",
+            "150"
+        )
+        assertNotNull(parsed)
+        assertEquals("150.0", parsed!!.amount)
+        assertEquals("Swiggy", parsed.recipientName)
+        assertTrue(parsed.transactionId.startsWith("406512345678_"))
+    }
+
+    /**
+     * With the verb-based amount pattern, a following "Avl Bal Rs X" must
+     * still lose to the real debit amount.
+     */
+    @Test
+    fun `balance figure is not picked when the debit amount has no currency marker`() {
+        val parsed = SmsTransactionParser.parse(
+            "VM-SBIUPI",
+            "Dear UPI user A/C X1234 debited by 150.0 on date 05Mar24 trf to SWIGGY. Avl Bal Rs 5,000.00. Refno 406512345678. -SBI",
+            "150"
+        )
+        assertNotNull(parsed)
+        assertEquals("150.0", parsed!!.amount)
     }
 }
