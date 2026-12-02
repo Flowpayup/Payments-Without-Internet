@@ -25,6 +25,7 @@ import com.flowpay.app.R
 import com.flowpay.app.data.TransactionStatus
 import com.flowpay.app.helpers.TransactionDetector
 import com.flowpay.app.utils.CurrencyFormat
+import com.flowpay.app.utils.displayBankReference
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -295,7 +296,7 @@ class PaymentResultActivity : AppCompatActivity() {
      * separator) are shown as-is.
      */
     private fun bankReferenceOf(transactionId: String): String =
-        transactionId.substringBeforeLast('_').ifBlank { transactionId }
+        transactionId.displayBankReference()
 
     private fun formatDateTime(timestamp: Long): String {
         val formatter = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
