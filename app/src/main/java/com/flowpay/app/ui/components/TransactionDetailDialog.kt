@@ -54,6 +54,7 @@ import com.flowpay.app.ui.theme.FlowpayOnboardingSurface
 import com.flowpay.app.ui.theme.FlowpayStatusError
 import com.flowpay.app.ui.theme.LocalFlowpayAccentTheme
 import com.flowpay.app.utils.CurrencyFormat
+import com.flowpay.app.utils.displayBankReference
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -141,7 +142,7 @@ fun TransactionDetailDialog(
                             add(ReceiptField(stringResource(R.string.label_upi_id), it, Icons.Outlined.AlternateEmail))
                         }
                         transaction.bankRef?.takeIf { it.isNotBlank() }?.let {
-                            add(ReceiptField(stringResource(R.string.label_bank_reference), it, Icons.Outlined.Tag))
+                            add(ReceiptField(stringResource(R.string.label_bank_reference), it.displayBankReference(), Icons.Outlined.Tag))
                         }
                         add(
                             ReceiptField(
