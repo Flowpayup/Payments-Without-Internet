@@ -436,6 +436,20 @@ object SmsTransactionParser {
     // How far back to look for a balance marker before an amount match.
     private const val BALANCE_LOOKBEHIND_CHARS = 24
 
+    // A reference is only trusted when an explicit keyword introduces it:
+    // ref / refno / rrn / utr / upi ref / txn id / transaction id, with an
+    // optional "no"/"number" qualifier. Bare "txn" and bare "id" are
+    // deliberately absent — "txn of" captured "of" as a reference.
+    private val REFERENCE_KEYWORD = Regex(
+        "\\b(?:ref|refno|rrn|utr|upi\\s*ref|txn\\s*id|transaction\\s*id)\\b\\s*(?:no\\.?|number)?\\s*[:.#-]?\\s*([A-Z0-9]{6,})",
+        RegexOption.IGNORE_CASE
+    )
+
+    // Fallback: a standalone 12-digit UPI RRN. Shorter numeric runs are not
+    // trusted — the bank helpline (18002586161, 11 digits) matched the old
+    // generic pattern.
+    private val UPI_RRN = Regex("(?<![A-Z0-9])([0-9]{12})(?![0-9])")
+
     internal fun extractAmount(body: String): String? {
         // Collect every amount-shaped match across all patterns, in body
         // order, then prefer the first that is NOT a balance figure. Banks
@@ -459,31 +473,43 @@ object SmsTransactionParser {
     }
 
     internal fun extractTransactionId(body: String, clock: () -> Long): String? {
-        val patterns = listOf(
-            // The \b are load-bearing. Without them "id" matched inside
-            // "pa|id| to SHARMA STORE" and captured the following word, so a
-            // receipt for the most common template read "Transaction ID
-            // to_1785952502285" instead of the bank's reference (seen on a
-            // real device, 2026-08-05). The reference is the one field a user
-            // needs to match this payment against their bank statement.
-            "\\b(?:ref|txn|transaction|id)\\b\\s*(?:no|number|id)?\\s*[:.#]?\\s*([A-Z0-9]+)",
-            "([A-Z0-9]{10,})" // Generic pattern for long alphanumeric
-        )
-
-        for (pattern in patterns) {
-            val regex = Regex(pattern, RegexOption.IGNORE_CASE)
-            val match = regex.find(body)
-
-            if (match != null && match.groups.size > 1) {
-                val baseId = match.groups[1]?.value
-                if (!baseId.isNullOrEmpty()) {
-                    // Add a timestamp to make it unique even if ref number repeats
-                    return "${baseId}_${clock()}"
-                }
+        // The \b are load-bearing. Without them "id" matched inside
+        // "pa|id| to SHARMA STORE" and captured the following word, so a
+        // receipt for the most common template read "Transaction ID
+        // to_1785952502285" instead of the bank's reference (seen on a
+        // real device, 2026-08-05). The reference is the one field a user
+        // needs to match this payment against their bank statement.
+        //
+        // A reference is only trusted when an explicit keyword introduces
+        // it, or when it is a 12-digit UPI RRN on its own. The old generic
+        // [A-Z0-9]{10,} fallback also matched ordinary words
+        // ("successfully"), phone numbers (the bank helpline) and masked
+        // account numbers — and the masked-account case stored an account
+        // fragment in bankRef, which SECURITY.md says must never happen.
+        val keywordMatch = REFERENCE_KEYWORD.find(body)
+        if (keywordMatch != null) {
+            val candidate = keywordMatch.groups[1]?.value
+            if (isPlausibleReference(candidate)) {
+                // Add a timestamp to make it unique even if ref number repeats
+                return "${candidate}_${clock()}"
             }
         }
 
+        val rrnMatch = UPI_RRN.find(body)
+        if (rrnMatch != null) {
+            return "${rrnMatch.groups[1]!!.value}_${clock()}"
+        }
+
         return null
+    }
+
+    private fun isPlausibleReference(candidate: String?): Boolean {
+        if (candidate.isNullOrEmpty()) return false
+        // Reject pure words ("successfully") and masked account fragments
+        // ("XXXXXX1234"); a real bank reference always carries digits.
+        if (!candidate.any { it.isDigit() }) return false
+        if (candidate.startsWith("X") || candidate.startsWith("x") || candidate.startsWith("*")) return false
+        return true
     }
 
     internal fun extractUPIId(body: String): String? {
