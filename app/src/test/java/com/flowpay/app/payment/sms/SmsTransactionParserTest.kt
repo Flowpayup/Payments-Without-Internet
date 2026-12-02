@@ -417,6 +417,53 @@ class SmsTransactionParserTest {
         assertEquals("512233440091_42", result!!.transactionId)
     }
 
+    // The generic [A-Z0-9]{10,} fallback matched words, the bank helpline
+    // and masked account numbers as "references" — and the masked-account
+    // case stored an account fragment in bankRef, which SECURITY.md says
+    // must never happen. Bodies with no real reference must yield null.
+    @Test
+    fun `bodies without a real reference yield no transaction reference`() {
+        val bodies = listOf(
+            "Rs.500.00 debited successfully from your A/c XX1234 to shop@okaxis",
+            "Rs.500.00 debited from HDFC Bank A/c XX1234 to VPA shop@okaxis. Not you? Call 18002586161",
+            "Your txn of Rs.500 to SHOP via UPI is successful. A/c XXXXXX1234",
+            "Rs.500 debited from A/c XXXXXX1234 on 01-08-26"
+        )
+        for (body in bodies) {
+            assertNull(
+                "no reference must be extracted from: $body",
+                SmsTransactionParser.extractTransactionId(body) { 42L }
+            )
+        }
+    }
+
+    @Test
+    fun `explicit reference keywords still resolve the reference`() {
+        val cases = mapOf(
+            "Rs.500 debited. Ref 512233440091 -HDFC" to "512233440091_42",
+            "Rs.500 debited. RefNo 406512345678 -SBI" to "406512345678_42",
+            "Rs.500 debited. RRN 406512345678 -SBI" to "406512345678_42",
+            "Rs.500 debited. UTR 123456789012 -ICICI" to "123456789012_42",
+            "Rs.500 sent via UPI ref 512233440091" to "512233440091_42",
+            "Rs.500 paid. Txn ID AB12CD34EF56 -AXIS" to "AB12CD34EF56_42"
+        )
+        for ((body, expected) in cases) {
+            assertEquals(
+                "wrong reference for: $body",
+                expected,
+                SmsTransactionParser.extractTransactionId(body) { 42L }
+            )
+        }
+    }
+
+    @Test
+    fun `a standalone 12 digit upi rrn resolves without a keyword`() {
+        assertEquals(
+            "406512345678_42",
+            SmsTransactionParser.extractTransactionId("Payment done Rs 500 towards UPI 406512345678") { 42L }
+        )
+    }
+
     // "paid to SHARMA STORE" hides an "id" inside "pa|id|", and the reference
     // pattern had no word boundaries — so it matched there, took the following
     // word, and stamped the receipt for the single most common Indian debit
